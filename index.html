@@ -262,6 +262,13 @@
         </div>
         <input type="range" id="drip" min="0" max="1" step="0.01">
       </div>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="halftone">Halftone<span class="hint">edge dissolves into dots</span></label>
+          <output id="halftone-out"></output>
+        </div>
+        <input type="range" id="halftone" min="0" max="1" step="0.01">
+      </div>
     </div>
 
     <div class="section">
@@ -312,6 +319,7 @@ const DEFAULTS = {
   liquidity: 0.5,
   weight:    0.15,
   drip:      0.3,
+  halftone:  0.35,
   motion:    0.4,
   speed:     0.45,
   flow:      1.0,
@@ -344,7 +352,7 @@ precision highp float;
 in vec2 vUv; out vec4 outC;
 uniform sampler2D uField;
 uniform sampler2D uCols;   // per-column: R = bottom edge (uv), G = drip allowance
-uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert;
+uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert, uHalftone;
 
 /* ashima simplex 3d */
 vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
@@ -431,6 +439,20 @@ void main(){
   float aa = max(fwidth(a), 0.0025);
   float s  = smoothstep(uThresh - aa, uThresh + aa, a);
 
+  /* halftone fringe: the soft outer edge disintegrates into a 45deg
+     dot grid instead of a smooth gradient */
+  if (uHalftone > 0.001){
+    float band = uHalftone * 0.22;
+    float v = clamp((a - (uThresh - band)) / band, 0.0, 1.0);
+    vec2 hp = mat2(0.70710678, 0.70710678, -0.70710678, 0.70710678) * fuv * 90.0;
+    vec2 gv = fract(hp) - 0.5;
+    float dc = length(gv);
+    float rad = v * 0.6;
+    float w = fwidth(dc) + 1e-4;
+    float dotc = (1.0 - smoothstep(rad - w, rad + w, dc)) * step(0.001, v);
+    s = max(s, dotc);
+  }
+
   vec3 ink = mix(vec3(0.055), vec3(0.985), uInvert);
   vec3 bg  = mix(vec3(0.985), vec3(0.055), uInvert);
   outC = vec4(mix(bg, ink, s), 1.0);
@@ -458,7 +480,8 @@ const finalProg = program(FINAL_FRAG);
 const U = (pr, n) => gl.getUniformLocation(pr, n);
 const uFin  = { field:U(finalProg,'uField'), cols:U(finalProg,'uCols'), time:U(finalProg,'uTime'),
                 aspect:U(finalProg,'uAspect'), thresh:U(finalProg,'uThresh'), motion:U(finalProg,'uMotion'),
-                drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert') };
+                drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert'),
+                halftone:U(finalProg,'uHalftone') };
 
 /* fullscreen triangle */
 const vao = gl.createVertexArray();
@@ -634,6 +657,7 @@ function frame(now){
   gl.uniform1f(uFin.drip, params.drip);
   gl.uniform1f(uFin.flow, params.flow);
   gl.uniform1f(uFin.invert, invert ? 1 : 0);
+  gl.uniform1f(uFin.halftone, params.halftone);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);
@@ -646,7 +670,7 @@ const status = document.getElementById('status');
 const setStatus = msg => { status.textContent = msg; };
 
 const sliders = {};
-for (const id of ['liquidity','weight','drip','motion','speed','flow']){
+for (const id of ['liquidity','weight','drip','halftone','motion','speed','flow']){
   const el = document.getElementById(id);
   const out = document.getElementById(id + '-out');
   sliders[id] = { el, out };

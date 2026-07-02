@@ -447,7 +447,7 @@ void main(){
     vec2 hp = mat2(0.70710678, 0.70710678, -0.70710678, 0.70710678) * fuv * 90.0;
     vec2 gv = fract(hp) - 0.5;
     float dc = length(gv);
-    float rad = v * 0.6;
+    float rad = v * 0.3;
     float w = fwidth(dc) + 1e-4;
     float dotc = (1.0 - smoothstep(rad - w, rad + w, dc)) * step(0.001, v);
     s = max(s, dotc);

@@ -262,13 +262,6 @@
         </div>
         <input type="range" id="drip" min="0" max="1" step="0.01">
       </div>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="halftone">Halftone<span class="hint">edge dissolves into dots</span></label>
-          <output id="halftone-out"></output>
-        </div>
-        <input type="range" id="halftone" min="0" max="1" step="0.01">
-      </div>
     </div>
 
     <div class="section">
@@ -319,7 +312,6 @@ const DEFAULTS = {
   liquidity: 0.5,
   weight:    0.15,
   drip:      0.3,
-  halftone:  0.35,
   motion:    0.4,
   speed:     0.45,
   flow:      1.0,
@@ -352,7 +344,7 @@ precision highp float;
 in vec2 vUv; out vec4 outC;
 uniform sampler2D uField;
 uniform sampler2D uCols;   // per-column: R = bottom edge (uv), G = drip allowance
-uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert, uHalftone;
+uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert;
 
 /* ashima simplex 3d */
 vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
@@ -407,11 +399,6 @@ float fbm(vec3 p){
   return 0.72*snoise(p) + 0.28*snoise(p*2.17 + 11.3);
 }
 
-vec2 hash2(vec2 p){
-  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-  return fract(sin(p) * 43758.5453123);
-}
-
 void main(){
   /* contain-fit the square field in the canvas */
   vec2 p = vUv - 0.5;
@@ -444,33 +431,6 @@ void main(){
   float aa = max(fwidth(a), 0.0025);
   float s  = smoothstep(uThresh - aa, uThresh + aa, a);
 
-  /* halftone fringe: the soft outer edge disintegrates into scattered,
-     irregularly-sized droplets — a jittered stipple field, not a
-     mechanical print-screen grid. each cell's dot is offset from its
-     lattice point and sized independently, and a 3x3 neighbor search
-     lets jittered dots drift across cell boundaries like real spatter. */
-  if (uHalftone > 0.001){
-    float band = uHalftone * 0.22;
-    float v = clamp((a - (uThresh - band)) / band, 0.0, 1.0);
-    vec2 hp = mat2(0.70710678, 0.70710678, -0.70710678, 0.70710678) * fuv * 90.0;
-    vec2 cell = floor(hp);
-    float dotc = 0.0;
-    for (int j = -1; j <= 1; j++){
-      for (int i = -1; i <= 1; i++){
-        vec2 c = cell + vec2(float(i), float(j));
-        vec2 jitter = hash2(c) - 0.5;
-        vec2 center = c + 0.5 + jitter * 0.75;
-        float sizeJ = 0.55 + 0.85 * hash2(c + 91.7).x;
-        float dc = length(hp - center);
-        float rad = v * 0.3 * sizeJ;
-        float w = fwidth(dc) + 1e-4;
-        float d = (1.0 - smoothstep(rad - w, rad + w, dc)) * step(0.001, v);
-        dotc = max(dotc, d);
-      }
-    }
-    s = max(s, dotc);
-  }
-
   vec3 ink = mix(vec3(0.055), vec3(0.985), uInvert);
   vec3 bg  = mix(vec3(0.985), vec3(0.055), uInvert);
   outC = vec4(mix(bg, ink, s), 1.0);
@@ -498,8 +458,7 @@ const finalProg = program(FINAL_FRAG);
 const U = (pr, n) => gl.getUniformLocation(pr, n);
 const uFin  = { field:U(finalProg,'uField'), cols:U(finalProg,'uCols'), time:U(finalProg,'uTime'),
                 aspect:U(finalProg,'uAspect'), thresh:U(finalProg,'uThresh'), motion:U(finalProg,'uMotion'),
-                drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert'),
-                halftone:U(finalProg,'uHalftone') };
+                drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert') };
 
 /* fullscreen triangle */
 const vao = gl.createVertexArray();
@@ -675,7 +634,6 @@ function frame(now){
   gl.uniform1f(uFin.drip, params.drip);
   gl.uniform1f(uFin.flow, params.flow);
   gl.uniform1f(uFin.invert, invert ? 1 : 0);
-  gl.uniform1f(uFin.halftone, params.halftone);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);
@@ -688,7 +646,7 @@ const status = document.getElementById('status');
 const setStatus = msg => { status.textContent = msg; };
 
 const sliders = {};
-for (const id of ['liquidity','weight','drip','halftone','motion','speed','flow']){
+for (const id of ['liquidity','weight','drip','motion','speed','flow']){
   const el = document.getElementById(id);
   const out = document.getElementById(id + '-out');
   sliders[id] = { el, out };

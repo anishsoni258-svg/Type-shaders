@@ -407,6 +407,11 @@ float fbm(vec3 p){
   return 0.72*snoise(p) + 0.28*snoise(p*2.17 + 11.3);
 }
 
+vec2 hash2(vec2 p){
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453123);
+}
+
 void main(){
   /* contain-fit the square field in the canvas */
   vec2 p = vUv - 0.5;
@@ -439,17 +444,30 @@ void main(){
   float aa = max(fwidth(a), 0.0025);
   float s  = smoothstep(uThresh - aa, uThresh + aa, a);
 
-  /* halftone fringe: the soft outer edge disintegrates into a 45deg
-     dot grid instead of a smooth gradient */
+  /* halftone fringe: the soft outer edge disintegrates into scattered,
+     irregularly-sized droplets — a jittered stipple field, not a
+     mechanical print-screen grid. each cell's dot is offset from its
+     lattice point and sized independently, and a 3x3 neighbor search
+     lets jittered dots drift across cell boundaries like real spatter. */
   if (uHalftone > 0.001){
     float band = uHalftone * 0.22;
     float v = clamp((a - (uThresh - band)) / band, 0.0, 1.0);
     vec2 hp = mat2(0.70710678, 0.70710678, -0.70710678, 0.70710678) * fuv * 90.0;
-    vec2 gv = fract(hp) - 0.5;
-    float dc = length(gv);
-    float rad = v * 0.3;
-    float w = fwidth(dc) + 1e-4;
-    float dotc = (1.0 - smoothstep(rad - w, rad + w, dc)) * step(0.001, v);
+    vec2 cell = floor(hp);
+    float dotc = 0.0;
+    for (int j = -1; j <= 1; j++){
+      for (int i = -1; i <= 1; i++){
+        vec2 c = cell + vec2(float(i), float(j));
+        vec2 jitter = hash2(c) - 0.5;
+        vec2 center = c + 0.5 + jitter * 0.75;
+        float sizeJ = 0.55 + 0.85 * hash2(c + 91.7).x;
+        float dc = length(hp - center);
+        float rad = v * 0.3 * sizeJ;
+        float w = fwidth(dc) + 1e-4;
+        float d = (1.0 - smoothstep(rad - w, rad + w, dc)) * step(0.001, v);
+        dotc = max(dotc, d);
+      }
+    }
     s = max(s, dotc);
   }
 

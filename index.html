@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquid Type — Shader 01</title>
+</head>
+<body>
+<style>
+  :root{
+    --paper:#fafaf7;
+    --ink:#111110;
+    --mid:#8a8a82;
+    --line:#dededa;
+    --canvas-frame:#efefeb;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ height:100%; }
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:ui-monospace,"SF Mono","Cascadia Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    font-size:12px;
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{
+    display:flex;
+    height:100vh;
+    height:100dvh;
+  }
+  /* ---------- canvas stage ---------- */
+  #stage{
+    flex:1 1 auto;
+    position:relative;
+    min-width:0;
+    background:var(--canvas-frame);
+    padding:16px;
+  }
+  #stage-inner{
+    position:relative;
+    width:100%;
+    height:100%;
+    border:1px solid var(--line);
+    background:#fff;
+    overflow:hidden;
+  }
+  canvas#view{
+    position:absolute; inset:0;
+    width:100%; height:100%;
+    display:block;
+    touch-action:none;
+  }
+  #drop-hint{
+    position:absolute; inset:0;
+    display:none;
+    align-items:center; justify-content:center;
+    background:rgba(250,250,247,.88);
+    color:var(--ink);
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    pointer-events:none;
+    z-index:3;
+  }
+  #stage-inner.dragging #drop-hint{ display:flex; }
+  #fallback{
+    position:absolute; inset:0;
+    display:none;
+    align-items:center; justify-content:center;
+    padding:32px; text-align:center; color:var(--mid);
+  }
+  /* ---------- control rail ---------- */
+  #rail{
+    flex:0 0 304px;
+    display:flex;
+    flex-direction:column;
+    border-left:1px solid var(--line);
+    background:var(--paper);
+    overflow-y:auto;
+  }
+  header{
+    padding:20px 20px 16px;
+  }
+  header h1{
+    margin:0;
+    font-size:20px;
+    font-weight:700;
+    letter-spacing:.04em;
+  }
+  header p{
+    margin:6px 0 0;
+    color:var(--mid);
+    font-size:11px;
+    letter-spacing:.02em;
+  }
+  .section{
+    border-top:1px solid var(--line);
+    padding:14px 20px 18px;
+  }
+  .section > h2{
+    margin:0 0 12px;
+    font-size:10px;
+    font-weight:500;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--mid);
+  }
+  .ctl{ margin-bottom:14px; }
+  .ctl:last-child{ margin-bottom:0; }
+  .ctl-head{
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    margin-bottom:6px;
+  }
+  .ctl-head label{
+    font-size:11px;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+  }
+  .ctl-head .hint{
+    display:block;
+    color:var(--mid);
+    font-size:10px;
+    text-transform:none;
+    letter-spacing:.02em;
+  }
+  .ctl-head output{
+    font-variant-numeric:tabular-nums;
+    font-size:11px;
+    color:var(--ink);
+  }
+  input[type=range]{
+    appearance:none;
+    -webkit-appearance:none;
+    width:100%;
+    height:18px;
+    margin:0;
+    background:transparent;
+    cursor:pointer;
+  }
+  input[type=range]:focus-visible{ outline:1px solid var(--ink); outline-offset:3px; }
+  input[type=range]::-webkit-slider-runnable-track{
+    height:1px; background:var(--ink);
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;
+    width:11px; height:11px;
+    margin-top:-5px;
+    background:var(--ink);
+    border:none; border-radius:0;
+  }
+  input[type=range]::-moz-range-track{ height:1px; background:var(--ink); }
+  input[type=range]::-moz-range-thumb{
+    width:11px; height:11px;
+    background:var(--ink);
+    border:none; border-radius:0;
+  }
+  .row{ display:flex; gap:8px; }
+  button, .filebtn{
+    appearance:none;
+    font:inherit;
+    font-size:11px;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    background:var(--paper);
+    color:var(--ink);
+    border:1px solid var(--ink);
+    border-radius:0;
+    padding:8px 12px;
+    cursor:pointer;
+    flex:1;
+    text-align:center;
+  }
+  button:hover, .filebtn:hover{ background:var(--ink); color:var(--paper); }
+  button:focus-visible, .filebtn:focus-within{ outline:1px solid var(--ink); outline-offset:3px; }
+  button[aria-pressed="true"]{ background:var(--ink); color:var(--paper); }
+  .filebtn input{ position:absolute; width:1px; height:1px; opacity:0; }
+  .filebtn{ position:relative; overflow:hidden; }
+  input[type=text]{
+    font:inherit;
+    width:100%;
+    border:1px solid var(--line);
+    border-radius:0;
+    background:#fff;
+    color:var(--ink);
+    padding:8px 10px;
+  }
+  input[type=text]:focus-visible{ outline:1px solid var(--ink); outline-offset:2px; }
+  #status{
+    margin:10px 0 0;
+    min-height:16px;
+    color:var(--mid);
+    font-size:10px;
+    letter-spacing:.02em;
+  }
+  footer{
+    margin-top:auto;
+    border-top:1px solid var(--line);
+    padding:14px 20px;
+    color:var(--mid);
+    font-size:10px;
+    letter-spacing:.04em;
+  }
+  @media (max-width:760px){
+    #app{ flex-direction:column; }
+    #stage{ flex:0 0 55vh; }
+    #rail{ flex:1; border-left:none; border-top:1px solid var(--line); }
+  }
+</style>
+
+<div id="app">
+  <div id="stage">
+    <div id="stage-inner">
+      <canvas id="view"></canvas>
+      <div id="drop-hint">Drop SVG to melt</div>
+      <div id="fallback">This tool needs WebGL2. Try a current version of Chrome, Firefox, Safari or Edge.</div>
+    </div>
+  </div>
+
+  <div id="rail">
+    <header>
+      <h1>LIQUID TYPE</h1>
+      <p>Shader 01 — silhouette study<br>gooey blob logotype, black on paper</p>
+    </header>
+
+    <div class="section">
+      <h2>Source</h2>
+      <div class="row" style="margin-bottom:10px">
+        <label class="filebtn">Upload SVG<input type="file" id="file" accept=".svg,image/svg+xml,image/png"></label>
+      </div>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="word">Test word<span class="hint">quick preview without a file</span></label>
+        </div>
+        <input type="text" id="word" value="liquid" maxlength="24" autocomplete="off" spellcheck="false">
+      </div>
+      <p id="status">drag &amp; drop works too · transparent PNG also accepted</p>
+    </div>
+
+    <div class="section">
+      <h2>Silhouette</h2>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="liquidity">Liquidity<span class="hint">rounding &amp; letter fusion</span></label>
+          <output id="liquidity-out"></output>
+        </div>
+        <input type="range" id="liquidity" min="0" max="1" step="0.01">
+      </div>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="weight">Weight<span class="hint">thin ← stroke mass → fat</span></label>
+          <output id="weight-out"></output>
+        </div>
+        <input type="range" id="weight" min="-1" max="1" step="0.01">
+      </div>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="drip">Drip<span class="hint">occasional hanging tendrils</span></label>
+          <output id="drip-out"></output>
+        </div>
+        <input type="range" id="drip" min="0" max="1" step="0.01">
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Motion</h2>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="motion">Motion<span class="hint">how far the edge wanders</span></label>
+          <output id="motion-out"></output>
+        </div>
+        <input type="range" id="motion" min="0" max="1" step="0.01">
+      </div>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="speed">Speed<span class="hint">slow ooze ← clock → fast ripple</span></label>
+          <output id="speed-out"></output>
+        </div>
+        <input type="range" id="speed" min="0" max="2" step="0.01">
+      </div>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="flow">Flow scale<span class="hint">size of the waves</span></label>
+          <output id="flow-out"></output>
+        </div>
+        <input type="range" id="flow" min="0.4" max="2.5" step="0.01">
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>View</h2>
+      <div class="row">
+        <button id="invert" aria-pressed="false">Invert</button>
+        <button id="reset">Reset</button>
+      </div>
+    </div>
+
+    <footer>SDF goo · blur-threshold fusion · v0.1</footer>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ------------------------------------------------------------------ */
+/*  parameters                                                         */
+/* ------------------------------------------------------------------ */
+const DEFAULTS = {
+  liquidity: 0.5,
+  weight:    0.15,
+  drip:      0.3,
+  motion:    0.4,
+  speed:     0.45,
+  flow:      1.0,
+};
+const params = { ...DEFAULTS };
+let invert = false;
+
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (reducedMotion) params.speed = 0;
+
+/* ------------------------------------------------------------------ */
+/*  gl setup                                                           */
+/* ------------------------------------------------------------------ */
+const SIM = 1024;                       // internal field resolution (square)
+const view = document.getElementById('view');
+const gl = view.getContext('webgl2', { antialias:false, alpha:false });
+
+if (!gl) {
+  document.getElementById('fallback').style.display = 'flex';
+  return;
+}
+
+const VERT = `#version 300 es
+layout(location=0) in vec2 aPos;
+out vec2 vUv;
+void main(){ vUv = aPos*0.5+0.5; gl_Position = vec4(aPos,0.,1.); }`;
+
+const FINAL_FRAG = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 outC;
+uniform sampler2D uField;
+uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert;
+
+/* ashima simplex 3d */
+vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
+vec4 mod289(vec4 x){return x - floor(x*(1.0/289.0))*289.0;}
+vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
+vec4 taylorInvSqrt(vec4 r){return 1.79284291400159 - 0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C = vec2(1.0/6.0, 1.0/3.0);
+  const vec4 D = vec4(0.0,0.5,1.0,2.0);
+  vec3 i  = floor(v + dot(v, C.yyy));
+  vec3 x0 = v - i + dot(i, C.xxx);
+  vec3 g  = step(x0.yzx, x0.xyz);
+  vec3 l  = 1.0 - g;
+  vec3 i1 = min(g.xyz, l.zxy);
+  vec3 i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx;
+  vec3 x2 = x0 - i2 + C.yyy;
+  vec3 x3 = x0 - D.yyy;
+  i = mod289(i);
+  vec4 p = permute(permute(permute(
+        i.z + vec4(0.0, i1.z, i2.z, 1.0))
+      + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+      + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+  float n_ = 0.142857142857;
+  vec3 ns = n_ * D.wyz - D.xzx;
+  vec4 j  = p - 49.0*floor(p*ns.z*ns.z);
+  vec4 x_ = floor(j*ns.z);
+  vec4 y_ = floor(j - 7.0*x_);
+  vec4 x  = x_*ns.x + ns.yyyy;
+  vec4 y  = y_*ns.x + ns.yyyy;
+  vec4 h  = 1.0 - abs(x) - abs(y);
+  vec4 b0 = vec4(x.xy, y.xy);
+  vec4 b1 = vec4(x.zw, y.zw);
+  vec4 s0 = floor(b0)*2.0 + 1.0;
+  vec4 s1 = floor(b1)*2.0 + 1.0;
+  vec4 sh = -step(h, vec4(0.0));
+  vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy;
+  vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww;
+  vec3 p0 = vec3(a0.xy, h.x);
+  vec3 p1 = vec3(a0.zw, h.y);
+  vec3 p2 = vec3(a1.xy, h.z);
+  vec3 p3 = vec3(a1.zw, h.w);
+  vec4 norm = taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+  p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
+  vec4 m = max(0.6 - vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)), 0.0);
+  m = m*m;
+  return 42.0 * dot(m*m, vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}
+
+/* two octaves, low-frequency dominant: thick goo, never jitter */
+float fbm(vec3 p){
+  return 0.72*snoise(p) + 0.28*snoise(p*2.17 + 11.3);
+}
+
+void main(){
+  /* contain-fit the square field in the canvas */
+  vec2 p = vUv - 0.5;
+  if (uAspect >= 1.0) p.x *= uAspect; else p.y /= uAspect;
+  vec2 fuv = p + 0.5;
+
+  float t = uTime;
+  vec2 q = fuv * (3.0*uFlow);
+
+  /* gooey domain warp */
+  vec2 warp = vec2(
+    fbm(vec3(q,                 t)),
+    fbm(vec3(q + vec2(5.2,1.3), t + 4.7)));
+  fuv += warp * (uMotion*0.05);
+
+  /* occasional downward tendrils — sparse, slow */
+  float dn = snoise(vec3(fuv.x*(6.0*uFlow), 3.7, t*0.4));
+  float spike = pow(smoothstep(0.25, 1.0, dn), 2.0);
+  fuv.y += uDrip * 0.10 * spike;
+
+  float a = texture(uField, fuv).a;
+  vec2 inb = step(vec2(0.0), fuv) * step(fuv, vec2(1.0));
+  a *= inb.x * inb.y;
+
+  float aa = max(fwidth(a), 0.0025);
+  float s  = smoothstep(uThresh - aa, uThresh + aa, a);
+
+  vec3 ink = mix(vec3(0.055), vec3(0.985), uInvert);
+  vec3 bg  = mix(vec3(0.985), vec3(0.055), uInvert);
+  outC = vec4(mix(bg, ink, s), 1.0);
+}`;
+
+function compile(type, src){
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS))
+    throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+function program(fragSrc){
+  const pr = gl.createProgram();
+  gl.attachShader(pr, compile(gl.VERTEX_SHADER, VERT));
+  gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, fragSrc));
+  gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS))
+    throw new Error(gl.getProgramInfoLog(pr));
+  return pr;
+}
+
+const finalProg = program(FINAL_FRAG);
+const U = (pr, n) => gl.getUniformLocation(pr, n);
+const uFin  = { field:U(finalProg,'uField'), time:U(finalProg,'uTime'), aspect:U(finalProg,'uAspect'),
+                thresh:U(finalProg,'uThresh'), motion:U(finalProg,'uMotion'), drip:U(finalProg,'uDrip'),
+                flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert') };
+
+/* fullscreen triangle */
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+function makeTex(){
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SIM, SIM, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+const fieldTex = makeTex();
+
+/* ------------------------------------------------------------------ */
+/*  source artwork + gaussian field (canvas 2d -> fieldTex)            */
+/*  the blur only reruns when the art or the liquidity slider changes  */
+/* ------------------------------------------------------------------ */
+const shape = document.createElement('canvas');   // crisp silhouette
+shape.width = shape.height = SIM;
+const sctx = shape.getContext('2d');
+const field = document.createElement('canvas');   // blurred field
+field.width = field.height = SIM;
+const fctx = field.getContext('2d');
+const filterSupported = typeof fctx.filter === 'string';
+
+let currentArt = { type:'text', text:'liquid' };
+let fieldDirty = true;
+
+function redrawSource(){
+  sctx.clearRect(0, 0, SIM, SIM);
+  sctx.fillStyle = '#000';
+  const pad = SIM * 0.17;                 // headroom for wobble + drips
+  const box = SIM - pad*2;
+
+  if (currentArt.type === 'image'){
+    const img = currentArt.img;
+    const s = Math.min(box/img.width, box/img.height);
+    const w = img.width*s, h = img.height*s;
+    sctx.drawImage(img, (SIM-w)/2, (SIM-h)/2, w, h);
+  } else {
+    const text = currentArt.text || 'liquid';
+    let size = SIM * 0.30;
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    const font = s => `900 ${s}px "Arial Rounded MT Bold","Helvetica Rounded","Arial Black",system-ui,sans-serif`;
+    sctx.font = font(size);
+    const w = sctx.measureText(text).width;
+    if (w > box){ size *= box/w; sctx.font = font(size); }
+    sctx.fillText(text, SIM/2, SIM/2);
+  }
+  fieldDirty = true;
+}
+
+function rebuildField(){
+  const sigma = 1.5 + params.liquidity * 30;      // px at SIM res
+  fctx.clearRect(0, 0, SIM, SIM);
+  if (filterSupported){
+    fctx.filter = `blur(${sigma}px)`;
+    fctx.drawImage(shape, 0, 0);
+    fctx.filter = 'none';
+  } else {
+    // fallback: downscale/upscale chain approximates a gaussian
+    const k = Math.max(1, sigma / 2);
+    const small = document.createElement('canvas');
+    small.width = Math.max(8, Math.round(SIM/k));
+    small.height = small.width;
+    const sm = small.getContext('2d');
+    sm.imageSmoothingQuality = 'high';
+    sm.drawImage(shape, 0, 0, small.width, small.height);
+    fctx.imageSmoothingQuality = 'high';
+    fctx.drawImage(small, 0, 0, SIM, SIM);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, field);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+}
+
+/* ------------------------------------------------------------------ */
+/*  render loop                                                        */
+/* ------------------------------------------------------------------ */
+let tAccum = 0, last = performance.now();
+
+function resize(){
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.round(view.clientWidth * dpr);
+  const h = Math.round(view.clientHeight * dpr);
+  if (view.width !== w || view.height !== h){ view.width = w; view.height = h; }
+}
+new ResizeObserver(resize).observe(view);
+
+function frame(now){
+  const dt = Math.min((now - last)/1000, 0.1);
+  last = now;
+  tAccum += dt * params.speed * 0.6;
+
+  if (fieldDirty){ rebuildField(); fieldDirty = false; }
+
+  resize();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, view.width, view.height);
+  gl.useProgram(finalProg);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+  gl.uniform1i(uFin.field, 0);
+  gl.uniform1f(uFin.time, tAccum);
+  gl.uniform1f(uFin.aspect, view.width / Math.max(view.height, 1));
+  gl.uniform1f(uFin.thresh, Math.min(0.9, Math.max(0.1, 0.5 - params.weight*0.28)));
+  gl.uniform1f(uFin.motion, params.motion);
+  gl.uniform1f(uFin.drip, params.drip);
+  gl.uniform1f(uFin.flow, params.flow);
+  gl.uniform1f(uFin.invert, invert ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  requestAnimationFrame(frame);
+}
+
+/* ------------------------------------------------------------------ */
+/*  ui                                                                 */
+/* ------------------------------------------------------------------ */
+const status = document.getElementById('status');
+const setStatus = msg => { status.textContent = msg; };
+
+const sliders = {};
+for (const id of ['liquidity','weight','drip','motion','speed','flow']){
+  const el = document.getElementById(id);
+  const out = document.getElementById(id + '-out');
+  sliders[id] = { el, out };
+  el.value = params[id];
+  const show = () => { out.textContent = Number(el.value).toFixed(2); };
+  show();
+  el.addEventListener('input', () => {
+    params[id] = Number(el.value);
+    show();
+    if (id === 'liquidity') fieldDirty = true;
+  });
+}
+
+document.getElementById('invert').addEventListener('click', e => {
+  invert = !invert;
+  e.currentTarget.setAttribute('aria-pressed', String(invert));
+});
+
+document.getElementById('reset').addEventListener('click', () => {
+  Object.assign(params, DEFAULTS);
+  if (reducedMotion) params.speed = 0;
+  for (const id in sliders){
+    sliders[id].el.value = params[id];
+    sliders[id].out.textContent = Number(params[id]).toFixed(2);
+  }
+  fieldDirty = true;
+});
+
+const wordInput = document.getElementById('word');
+wordInput.addEventListener('input', () => {
+  currentArt = { type:'text', text: wordInput.value.trim() || 'liquid' };
+  redrawSource();
+});
+
+/* svg / png loading -------------------------------------------------- */
+function loadImageFile(file){
+  const isSvg = /svg/i.test(file.type) || /\.svg$/i.test(file.name);
+  if (isSvg){
+    file.text().then(text => {
+      // some exports omit width/height; browsers then rasterize at 0x0
+      try {
+        const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+        const svg = doc.documentElement;
+        if (svg.tagName.toLowerCase() === 'svg' &&
+            (!svg.getAttribute('width') || !svg.getAttribute('height'))){
+          const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
+          svg.setAttribute('width',  vb[2] || '1000');
+          svg.setAttribute('height', vb[3] || '1000');
+          text = new XMLSerializer().serializeToString(svg);
+        }
+      } catch(_) { /* rasterize as-is */ }
+      loadUrl(URL.createObjectURL(new Blob([text], { type:'image/svg+xml' })), file.name);
+    });
+  } else if (/^image\//.test(file.type)){
+    loadUrl(URL.createObjectURL(file), file.name);
+  } else {
+    setStatus('That file type won’t melt — SVG or transparent PNG, please.');
+  }
+}
+function loadUrl(url, name){
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    if (!img.width || !img.height){ setStatus('Couldn’t read dimensions from that file.'); return; }
+    currentArt = { type:'image', img };
+    redrawSource();
+    setStatus('melting: ' + name);
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); setStatus('Couldn’t rasterize that file.'); };
+  img.src = url;
+}
+
+document.getElementById('file').addEventListener('change', e => {
+  if (e.target.files[0]) loadImageFile(e.target.files[0]);
+  e.target.value = '';
+});
+
+const stageInner = document.getElementById('stage-inner');
+for (const ev of ['dragenter','dragover']){
+  stageInner.addEventListener(ev, e => { e.preventDefault(); stageInner.classList.add('dragging'); });
+}
+for (const ev of ['dragleave','drop']){
+  stageInner.addEventListener(ev, e => { e.preventDefault(); stageInner.classList.remove('dragging'); });
+}
+stageInner.addEventListener('drop', e => {
+  if (e.dataTransfer.files[0]) loadImageFile(e.dataTransfer.files[0]);
+});
+
+if (reducedMotion) setStatus('reduced motion detected — speed starts at 0, raise it when ready');
+
+/* go */
+redrawSource();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

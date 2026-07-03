@@ -262,6 +262,13 @@
         </div>
         <input type="range" id="drip" min="0" max="1" step="0.01">
       </div>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="stipple">Stipple<span class="hint">halo fades out into a spray of dots</span></label>
+          <output id="stipple-out"></output>
+        </div>
+        <input type="range" id="stipple" min="0" max="1" step="0.01">
+      </div>
     </div>
 
     <div class="section">
@@ -312,6 +319,7 @@ const DEFAULTS = {
   liquidity: 0.5,
   weight:    0.15,
   drip:      0.3,
+  stipple:   0.55,
   motion:    0.4,
   speed:     0.45,
   flow:      1.0,
@@ -344,7 +352,7 @@ precision highp float;
 in vec2 vUv; out vec4 outC;
 uniform sampler2D uField;
 uniform sampler2D uCols;   // per-column: R = bottom edge (uv), G = drip allowance
-uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert;
+uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert, uStipple;
 
 /* ashima simplex 3d */
 vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
@@ -399,6 +407,13 @@ float fbm(vec3 p){
   return 0.72*snoise(p) + 0.28*snoise(p*2.17 + 11.3);
 }
 
+/* cheap per-cell white-noise hash for the stipple field */
+float hash21(vec2 p){
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
 void main(){
   /* contain-fit the square field in the canvas */
   vec2 p = vUv - 0.5;
@@ -431,6 +446,18 @@ void main(){
   float aa = max(fwidth(a), 0.0025);
   float s  = smoothstep(uThresh - aa, uThresh + aa, a);
 
+  /* stipple fadeout: the soft halo around the silhouette dissolves into
+     a fine spray of dots — dense at the contour, thinning into the
+     background. per-pixel dither against the field, screen-space so the
+     grain stays crisp at any size while the shape sweeps through it. */
+  if (uStipple > 0.001){
+    float density = clamp(a / max(uThresh, 0.001), 0.0, 1.0);
+    float prob = pow(density, 1.6) * uStipple;
+    float h = hash21(floor(gl_FragCoord.xy / 1.5));
+    float stip = (1.0 - s) * step(h, prob) * step(0.002, prob);
+    s = max(s, stip);
+  }
+
   vec3 ink = mix(vec3(0.055), vec3(0.985), uInvert);
   vec3 bg  = mix(vec3(0.985), vec3(0.055), uInvert);
   outC = vec4(mix(bg, ink, s), 1.0);
@@ -458,7 +485,8 @@ const finalProg = program(FINAL_FRAG);
 const U = (pr, n) => gl.getUniformLocation(pr, n);
 const uFin  = { field:U(finalProg,'uField'), cols:U(finalProg,'uCols'), time:U(finalProg,'uTime'),
                 aspect:U(finalProg,'uAspect'), thresh:U(finalProg,'uThresh'), motion:U(finalProg,'uMotion'),
-                drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert') };
+                drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert'),
+                stipple:U(finalProg,'uStipple') };
 
 /* fullscreen triangle */
 const vao = gl.createVertexArray();
@@ -634,6 +662,7 @@ function frame(now){
   gl.uniform1f(uFin.drip, params.drip);
   gl.uniform1f(uFin.flow, params.flow);
   gl.uniform1f(uFin.invert, invert ? 1 : 0);
+  gl.uniform1f(uFin.stipple, params.stipple);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);
@@ -646,7 +675,7 @@ const status = document.getElementById('status');
 const setStatus = msg => { status.textContent = msg; };
 
 const sliders = {};
-for (const id of ['liquidity','weight','drip','motion','speed','flow']){
+for (const id of ['liquidity','weight','drip','stipple','motion','speed','flow']){
   const el = document.getElementById(id);
   const out = document.getElementById(id + '-out');
   sliders[id] = { el, out };

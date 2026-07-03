@@ -271,13 +271,6 @@
         </div>
         <input type="range" id="drip" min="0" max="1" step="0.01">
       </div>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="stipple">Stipple<span class="hint">halo fades out into a spray of dots</span></label>
-          <output id="stipple-out"></output>
-        </div>
-        <input type="range" id="stipple" min="0" max="1" step="0.01">
-      </div>
     </div>
 
     <div class="section">
@@ -347,7 +340,6 @@ const DEFAULTS = {
   liquidity: 0.5,
   weight:    0.15,
   drip:      0.3,
-  stipple:   0.55,
   pull:      0.6,
   reach:     0.45,
   motion:    0.4,
@@ -382,11 +374,13 @@ precision highp float;
 in vec2 vUv; out vec4 outC;
 uniform sampler2D uField;
 uniform sampler2D uCols;   // per-column: R = bottom edge (uv), G = drip allowance
-uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert, uStipple;
+uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert;
 uniform vec2 uPointer;          // pointer in field space
 uniform float uPointerStr;      // signed strength * hover envelope
 uniform float uPointerR;        // influence radius (field units)
 uniform vec4 uBlobs[8];         // xy = pos, z = strength, w = radius
+uniform vec2 uCaretUv;          // trailing edge of the live-typed line
+uniform float uCaretOn;
 
 /* ashima simplex 3d */
 vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
@@ -441,13 +435,6 @@ float fbm(vec3 p){
   return 0.72*snoise(p) + 0.28*snoise(p*2.17 + 11.3);
 }
 
-/* cheap per-cell white-noise hash for the stipple field */
-float hash21(vec2 p){
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
 void main(){
   /* contain-fit the square field in the canvas */
   vec2 p = vUv - 0.5;
@@ -492,22 +479,20 @@ void main(){
     float br = uBlobs[i].w;
     a += uBlobs[i].z * exp(-dot(bd, bd) / max(br*br, 1e-5));
   }
+
+  /* blob caret: a small pulsing metaball marking the live-typing insertion
+     point, animated entirely here so it stays alive with zero CPU cost */
+  if (uCaretOn > 0.5){
+    float pulse = 0.5 + 0.5 * sin(uTime * 2.6);
+    vec2 cd = baseUv - uCaretUv;
+    float cr = mix(0.012, 0.020, pulse);
+    float cs = mix(0.55, 0.85, pulse);
+    a += cs * exp(-dot(cd, cd) / max(cr*cr, 1e-5));
+  }
   a = min(a, 1.0);
 
   float aa = max(fwidth(a), 0.0025);
   float s  = smoothstep(uThresh - aa, uThresh + aa, a);
-
-  /* stipple fadeout: the soft halo around the silhouette dissolves into
-     a fine spray of dots — dense at the contour, thinning into the
-     background. per-pixel dither against the field, screen-space so the
-     grain stays crisp at any size while the shape sweeps through it. */
-  if (uStipple > 0.001){
-    float density = clamp(a / max(uThresh, 0.001), 0.0, 1.0);
-    float prob = pow(density, 1.6) * uStipple;
-    float h = hash21(floor(gl_FragCoord.xy / 1.5));
-    float stip = (1.0 - s) * step(h, prob) * step(0.002, prob);
-    s = max(s, stip);
-  }
 
   vec3 ink = mix(vec3(0.055), vec3(0.985), uInvert);
   vec3 bg  = mix(vec3(0.985), vec3(0.055), uInvert);
@@ -537,9 +522,10 @@ const U = (pr, n) => gl.getUniformLocation(pr, n);
 const uFin  = { field:U(finalProg,'uField'), cols:U(finalProg,'uCols'), time:U(finalProg,'uTime'),
                 aspect:U(finalProg,'uAspect'), thresh:U(finalProg,'uThresh'), motion:U(finalProg,'uMotion'),
                 drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert'),
-                stipple:U(finalProg,'uStipple'), pointer:U(finalProg,'uPointer'),
+                pointer:U(finalProg,'uPointer'),
                 pointerStr:U(finalProg,'uPointerStr'), pointerR:U(finalProg,'uPointerR'),
-                blobs:U(finalProg,'uBlobs[0]') };
+                blobs:U(finalProg,'uBlobs[0]'), caretUv:U(finalProg,'uCaretUv'),
+                caretOn:U(finalProg,'uCaretOn') };
 
 /* fullscreen triangle */
 const vao = gl.createVertexArray();
@@ -582,8 +568,124 @@ field.width = field.height = SIM;
 const fctx = field.getContext('2d');
 const filterSupported = typeof fctx.filter === 'string';
 
-let currentArt = { type:'text', text:'liquid' };
+let currentArt = { type:'text' };
 let fieldDirty = true;
+
+/* ------------------------------------------------------------------ */
+/*  live typing: each letter is a tiny critically-underdamped spring   */
+/*  from progress 0 (unborn/melted) to 1 (settled). new letters pour   */
+/*  in from above; deleted letters sag down and melt away in place.    */
+/*  the shared font size is derived only from the SETTLED string, so   */
+/*  the whole word never resizes mid-bounce — only the animating       */
+/*  letter's own transform moves.                                      */
+/* ------------------------------------------------------------------ */
+let letters = [];
+let letterIdSeq = 0;
+let caretFieldPos = [0.5, 0.5];
+
+function fontAt(px){ return `700 ${px}px "Instrument Sans",system-ui,sans-serif`; }
+
+function seedLetters(text){
+  letters = Array.from(text).map(ch => ({
+    id: letterIdSeq++, char: ch, progress: 1, vel: 0, target: 1, everSettled: true
+  }));
+}
+
+/* diff the currently-settled string against new input text (common
+   prefix/suffix), retarget the changed run to melt out, and splice in
+   freshly-born letters for the new run — everything else keeps its
+   live animation state untouched */
+function applyTypedText(newText){
+  const aliveIdx = [];
+  letters.forEach((l, i) => { if (l.target === 1) aliveIdx.push(i); });
+  const oldChars = aliveIdx.map(i => letters[i].char);
+  const newChars = Array.from(newText);
+
+  let p = 0;
+  const maxP = Math.min(oldChars.length, newChars.length);
+  while (p < maxP && oldChars[p] === newChars[p]) p++;
+
+  let s = 0;
+  const maxS = Math.min(oldChars.length - p, newChars.length - p);
+  while (s < maxS && oldChars[oldChars.length - 1 - s] === newChars[newChars.length - 1 - s]) s++;
+
+  for (let k = p; k < oldChars.length - s; k++) letters[aliveIdx[k]].target = 0;
+
+  const insertAt = (oldChars.length - s < aliveIdx.length) ? aliveIdx[oldChars.length - s] : letters.length;
+  const fresh = newChars.slice(p, newChars.length - s).map(ch => ({
+    id: letterIdSeq++, char: ch, progress: 0, vel: 0, target: 1, everSettled: false
+  }));
+  letters.splice(insertAt, 0, ...fresh);
+}
+
+function lettersAnimating(){
+  return letters.some(l => Math.abs(l.target - l.progress) > 0.004 || Math.abs(l.vel) > 0.02);
+}
+
+function stepLetters(dt){
+  const K = 140, C = 16;                  // underdamped spring: soft goo bounce
+  const H = 1/90;                         // fixed sub-step: explicit euler on this
+                                           // spring is unstable for dt much above
+                                           // this, e.g. a slow/dropped render frame
+  let remaining = dt;
+  while (remaining > 0){
+    const h = Math.min(H, remaining);
+    for (const l of letters){
+      const accel = K * (l.target - l.progress) - C * l.vel;
+      l.vel += accel * h;
+      l.progress += l.vel * h;
+      if (l.target === 1 && l.progress > 0.95) l.everSettled = true;
+    }
+    remaining -= h;
+  }
+  for (let i = letters.length - 1; i >= 0; i--){
+    const l = letters[i];
+    if (l.target === 0 && l.progress <= 0.015 && Math.abs(l.vel) < 0.3) letters.splice(i, 1);
+  }
+}
+
+function drawLetters(box){
+  sctx.textBaseline = 'alphabetic';
+
+  const settledText = letters.filter(l => l.target === 1).map(l => l.char).join('') || ' ';
+  let size = SIM * 0.30;
+  sctx.font = fontAt(size);
+  const fullW = sctx.measureText(settledText).width || 1;
+  if (fullW > box) size *= box / fullW;
+  sctx.font = fontAt(size);
+
+  const capH = sctx.measureText('M').actualBoundingBoxAscent || size * 0.72;
+  const caretW = size * 0.14;
+
+  const advances = letters.map(l => sctx.measureText(l.char).width);
+  let totalW = caretW;
+  for (let i = 0; i < letters.length; i++) totalW += advances[i] * Math.max(0, Math.min(letters[i].progress, 1));
+
+  let x = SIM/2 - totalW/2;
+  const baseY = SIM/2 + capH/2;
+  for (let i = 0; i < letters.length; i++){
+    const l = letters[i];
+    const colW = advances[i] * Math.max(0, Math.min(l.progress, 1));
+    const drawScale = Math.max(0, Math.min(l.progress, 1.15));
+    if (drawScale > 0.01 && l.char !== ' '){
+      const yOff = l.everSettled
+        ? (1 - Math.min(l.progress, 1)) * size * 0.42     // settling letters sag down as they melt
+        : (1 - Math.min(l.progress, 1)) * -size * 0.55;   // new letters pour in from above
+      sctx.save();
+      sctx.translate(x + colW/2, baseY + yOff);
+      sctx.scale(drawScale, drawScale);
+      sctx.textAlign = 'center';
+      sctx.fillText(l.char, 0, 0);
+      sctx.restore();
+    }
+    x += colW;
+  }
+
+  const cx = x + caretW/2;
+  const cy = baseY - capH*0.38;
+  caretFieldPos[0] = cx / SIM;
+  caretFieldPos[1] = 1 - cy / SIM;
+}
 
 function redrawSource(){
   sctx.clearRect(0, 0, SIM, SIM);
@@ -597,19 +699,13 @@ function redrawSource(){
     const w = img.width*s, h = img.height*s;
     sctx.drawImage(img, (SIM-w)/2, (SIM-h)/2, w, h);
   } else {
-    const text = currentArt.text || 'liquid';
-    let size = SIM * 0.30;
-    sctx.textAlign = 'center';
-    sctx.textBaseline = 'middle';
-    const font = s => `700 ${s}px "Instrument Sans",system-ui,sans-serif`;
-    sctx.font = font(size);
-    const w = sctx.measureText(text).width;
-    if (w > box){ size *= box/w; sctx.font = font(size); }
-    sctx.fillText(text, SIM/2, SIM/2);
+    drawLetters(box);
   }
   computeColumns();
   fieldDirty = true;
 }
+
+seedLetters('liquid');
 
 /* per-column bottom contour of the crisp art: drips may only grow from
    the lowest ink in a column, and only where that low point sits near
@@ -725,6 +821,11 @@ function frame(now){
   last = now;
   tAccum += dt * params.speed * 0.6;
 
+  if (currentArt.type === 'text' && lettersAnimating()){
+    stepLetters(dt);
+    redrawSource();
+  }
+
   if (fieldDirty){ rebuildField(); fieldDirty = false; }
 
   /* lazy pointer follow — the influence trails the cursor so it feels heavy */
@@ -763,11 +864,12 @@ function frame(now){
   gl.uniform1f(uFin.drip, params.drip);
   gl.uniform1f(uFin.flow, params.flow);
   gl.uniform1f(uFin.invert, invert ? 1 : 0);
-  gl.uniform1f(uFin.stipple, params.stipple);
   gl.uniform2f(uFin.pointer, ptr[0], ptr[1]);
   gl.uniform1f(uFin.pointerStr, params.pull * ptrHover * 0.35);
   gl.uniform1f(uFin.pointerR, 0.10 + params.reach * 0.40);
   gl.uniform4fv(uFin.blobs, blobBuf);
+  gl.uniform2f(uFin.caretUv, caretFieldPos[0], caretFieldPos[1]);
+  gl.uniform1f(uFin.caretOn, currentArt.type === 'text' ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);
@@ -780,7 +882,7 @@ const status = document.getElementById('status');
 const setStatus = msg => { status.textContent = msg; };
 
 const sliders = {};
-for (const id of ['liquidity','weight','drip','stipple','pull','reach','motion','speed','flow']){
+for (const id of ['liquidity','weight','drip','pull','reach','motion','speed','flow']){
   const el = document.getElementById(id);
   const out = document.getElementById(id + '-out');
   sliders[id] = { el, out };
@@ -812,8 +914,8 @@ document.getElementById('reset').addEventListener('click', () => {
 
 const wordInput = document.getElementById('word');
 wordInput.addEventListener('input', () => {
-  currentArt = { type:'text', text: wordInput.value.trim() || 'liquid' };
-  redrawSource();
+  currentArt = { type:'text' };
+  applyTypedText(wordInput.value);
 });
 
 /* svg / png loading -------------------------------------------------- */

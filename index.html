@@ -297,6 +297,25 @@
     </div>
 
     <div class="section">
+      <h2>Cursor</h2>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="pull">Pull<span class="hint">recoil ← drag the goo → reach</span></label>
+          <output id="pull-out"></output>
+        </div>
+        <input type="range" id="pull" min="-1" max="1" step="0.01">
+      </div>
+      <div class="ctl">
+        <div class="ctl-head">
+          <label for="reach">Reach<span class="hint">size of the pointer's pull</span></label>
+          <output id="reach-out"></output>
+        </div>
+        <input type="range" id="reach" min="0" max="1" step="0.01">
+      </div>
+      <p class="hint" style="margin:2px 0 0">Move over the canvas to drag · click to drop a blob</p>
+    </div>
+
+    <div class="section">
       <h2>View</h2>
       <div class="row">
         <button id="invert" aria-pressed="false">Invert</button>
@@ -304,7 +323,7 @@
       </div>
     </div>
 
-    <footer>SDF goo · blur-threshold fusion · v0.2</footer>
+    <footer>SDF goo · blur-threshold fusion · v0.3</footer>
   </div>
 </div>
 
@@ -320,6 +339,8 @@ const DEFAULTS = {
   weight:    0.15,
   drip:      0.3,
   stipple:   0.55,
+  pull:      0.6,
+  reach:     0.45,
   motion:    0.4,
   speed:     0.45,
   flow:      1.0,
@@ -353,6 +374,10 @@ in vec2 vUv; out vec4 outC;
 uniform sampler2D uField;
 uniform sampler2D uCols;   // per-column: R = bottom edge (uv), G = drip allowance
 uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert, uStipple;
+uniform vec2 uPointer;          // pointer in field space
+uniform float uPointerStr;      // signed strength * hover envelope
+uniform float uPointerR;        // influence radius (field units)
+uniform vec4 uBlobs[8];         // xy = pos, z = strength, w = radius
 
 /* ashima simplex 3d */
 vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
@@ -418,7 +443,8 @@ void main(){
   /* contain-fit the square field in the canvas */
   vec2 p = vUv - 0.5;
   if (uAspect >= 1.0) p.x *= uAspect; else p.y /= uAspect;
-  vec2 fuv = p + 0.5;
+  vec2 baseUv = p + 0.5;        // stable field space for cursor & blobs
+  vec2 fuv = baseUv;
 
   float t = uTime;
   vec2 q = fuv * (3.0*uFlow);
@@ -439,9 +465,25 @@ void main(){
   float spike = pow(smoothstep(0.3, 1.0, dn), 2.0);
   fuv.y += uDrip * 0.10 * spike * gate;
 
+  /* cursor drag: displace the sampled coordinate toward (or away from)
+     the pointer within a soft radius, so the goo reaches for the cursor
+     like thick paint. the pointer itself is lazily smoothed on the CPU. */
+  vec2 toP = baseUv - uPointer;
+  float infl = exp(-dot(toP, toP) / max(uPointerR*uPointerR, 1e-5)) * uPointerStr;
+  fuv -= toP * infl;
+
   float a = texture(uField, fuv).a;
   vec2 inb = step(vec2(0.0), fuv) * step(fuv, vec2(1.0));
   a *= inb.x * inb.y;
+
+  /* dropped blobs: soft metaballs added into the field, fading over their
+     lifetime so they melt in and get absorbed by the type */
+  for (int i = 0; i < 8; i++){
+    vec2 bd = baseUv - uBlobs[i].xy;
+    float br = uBlobs[i].w;
+    a += uBlobs[i].z * exp(-dot(bd, bd) / max(br*br, 1e-5));
+  }
+  a = min(a, 1.0);
 
   float aa = max(fwidth(a), 0.0025);
   float s  = smoothstep(uThresh - aa, uThresh + aa, a);
@@ -486,7 +528,9 @@ const U = (pr, n) => gl.getUniformLocation(pr, n);
 const uFin  = { field:U(finalProg,'uField'), cols:U(finalProg,'uCols'), time:U(finalProg,'uTime'),
                 aspect:U(finalProg,'uAspect'), thresh:U(finalProg,'uThresh'), motion:U(finalProg,'uMotion'),
                 drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert'),
-                stipple:U(finalProg,'uStipple') };
+                stipple:U(finalProg,'uStipple'), pointer:U(finalProg,'uPointer'),
+                pointerStr:U(finalProg,'uPointerStr'), pointerR:U(finalProg,'uPointerR'),
+                blobs:U(finalProg,'uBlobs[0]') };
 
 /* fullscreen triangle */
 const vao = gl.createVertexArray();
@@ -626,6 +670,35 @@ function rebuildField(){
 }
 
 /* ------------------------------------------------------------------ */
+/*  cursor + dropped blobs                                             */
+/* ------------------------------------------------------------------ */
+const MAXBLOBS = 8;
+const BLOB_LIFE = 2.6;                 // seconds to be absorbed
+const blobs = [];                      // { x, y, t0 } in field space
+const blobBuf = new Float32Array(MAXBLOBS * 4);
+let ptr = [0.5, 0.5];                  // lazily smoothed pointer (field space)
+let ptrTarget = [0.5, 0.5];
+let ptrHover = 0, ptrHoverTarget = 0;  // hover envelope 0..1
+
+function toField(e){
+  const r = view.getBoundingClientRect();
+  let px = (e.clientX - r.left) / r.width  - 0.5;
+  let py = (1 - (e.clientY - r.top) / r.height) - 0.5;
+  const aspect = view.width / Math.max(view.height, 1);
+  if (aspect >= 1) px *= aspect; else py /= aspect;
+  return [px + 0.5, py + 0.5];
+}
+view.addEventListener('pointermove', e => { ptrTarget = toField(e); ptrHoverTarget = 1; });
+view.addEventListener('pointerenter', () => { ptrHoverTarget = 1; });
+view.addEventListener('pointerleave', () => { ptrHoverTarget = 0; });
+view.addEventListener('pointerdown', e => {
+  const f = toField(e);
+  ptrTarget = f;
+  blobs.push({ x: f[0], y: f[1], t0: performance.now() / 1000 });
+  if (blobs.length > MAXBLOBS) blobs.shift();
+});
+
+/* ------------------------------------------------------------------ */
 /*  render loop                                                        */
 /* ------------------------------------------------------------------ */
 let tAccum = 0, last = performance.now();
@@ -645,6 +718,25 @@ function frame(now){
 
   if (fieldDirty){ rebuildField(); fieldDirty = false; }
 
+  /* lazy pointer follow — the influence trails the cursor so it feels heavy */
+  ptr[0] += (ptrTarget[0] - ptr[0]) * 0.08;
+  ptr[1] += (ptrTarget[1] - ptr[1]) * 0.08;
+  ptrHover += (ptrHoverTarget - ptrHover) * 0.1;
+
+  /* age blobs and pack them for the shader */
+  const nowSec = now / 1000;
+  for (let k = blobs.length - 1; k >= 0; k--){
+    if (nowSec - blobs[k].t0 > BLOB_LIFE) blobs.splice(k, 1);
+  }
+  blobBuf.fill(0);
+  for (let k = 0; k < blobs.length; k++){
+    const life = 1 - (nowSec - blobs[k].t0) / BLOB_LIFE;   // 1 → 0
+    blobBuf[k*4]   = blobs[k].x;
+    blobBuf[k*4+1] = blobs[k].y;
+    blobBuf[k*4+2] = life * life * 0.95;                   // strength eases out
+    blobBuf[k*4+3] = 0.055 * (0.55 + 0.45 * life);         // shrinks as it melts
+  }
+
   resize();
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, view.width, view.height);
@@ -663,6 +755,10 @@ function frame(now){
   gl.uniform1f(uFin.flow, params.flow);
   gl.uniform1f(uFin.invert, invert ? 1 : 0);
   gl.uniform1f(uFin.stipple, params.stipple);
+  gl.uniform2f(uFin.pointer, ptr[0], ptr[1]);
+  gl.uniform1f(uFin.pointerStr, params.pull * ptrHover * 0.35);
+  gl.uniform1f(uFin.pointerR, 0.10 + params.reach * 0.40);
+  gl.uniform4fv(uFin.blobs, blobBuf);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);
@@ -675,7 +771,7 @@ const status = document.getElementById('status');
 const setStatus = msg => { status.textContent = msg; };
 
 const sliders = {};
-for (const id of ['liquidity','weight','drip','stipple','motion','speed','flow']){
+for (const id of ['liquidity','weight','drip','stipple','pull','reach','motion','speed','flow']){
   const el = document.getElementById(id);
   const out = document.getElementById(id + '-out');
   sliders[id] = { el, out };
@@ -701,6 +797,7 @@ document.getElementById('reset').addEventListener('click', () => {
     sliders[id].el.value = params[id];
     sliders[id].out.textContent = Number(params[id]).toFixed(2);
   }
+  blobs.length = 0;
   fieldDirty = true;
 });
 

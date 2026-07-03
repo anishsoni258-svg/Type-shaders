@@ -379,8 +379,6 @@ uniform vec2 uPointer;          // pointer in field space
 uniform float uPointerStr;      // signed strength * hover envelope
 uniform float uPointerR;        // influence radius (field units)
 uniform vec4 uBlobs[8];         // xy = pos, z = strength, w = radius
-uniform vec2 uCaretUv;          // trailing edge of the live-typed line
-uniform float uCaretOn;
 
 /* ashima simplex 3d */
 vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
@@ -479,16 +477,6 @@ void main(){
     float br = uBlobs[i].w;
     a += uBlobs[i].z * exp(-dot(bd, bd) / max(br*br, 1e-5));
   }
-
-  /* blob caret: a small pulsing metaball marking the live-typing insertion
-     point, animated entirely here so it stays alive with zero CPU cost */
-  if (uCaretOn > 0.5){
-    float pulse = 0.5 + 0.5 * sin(uTime * 2.6);
-    vec2 cd = baseUv - uCaretUv;
-    float cr = mix(0.012, 0.020, pulse);
-    float cs = mix(0.55, 0.85, pulse);
-    a += cs * exp(-dot(cd, cd) / max(cr*cr, 1e-5));
-  }
   a = min(a, 1.0);
 
   float aa = max(fwidth(a), 0.0025);
@@ -524,8 +512,7 @@ const uFin  = { field:U(finalProg,'uField'), cols:U(finalProg,'uCols'), time:U(f
                 drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert'),
                 pointer:U(finalProg,'uPointer'),
                 pointerStr:U(finalProg,'uPointerStr'), pointerR:U(finalProg,'uPointerR'),
-                blobs:U(finalProg,'uBlobs[0]'), caretUv:U(finalProg,'uCaretUv'),
-                caretOn:U(finalProg,'uCaretOn') };
+                blobs:U(finalProg,'uBlobs[0]') };
 
 /* fullscreen triangle */
 const vao = gl.createVertexArray();
@@ -581,7 +568,6 @@ let fieldDirty = true;
 /* ------------------------------------------------------------------ */
 let letters = [];
 let letterIdSeq = 0;
-let caretFieldPos = [0.5, 0.5];
 
 function fontAt(px){ return `700 ${px}px "Instrument Sans",system-ui,sans-serif`; }
 
@@ -655,10 +641,9 @@ function drawLetters(box){
   sctx.font = fontAt(size);
 
   const capH = sctx.measureText('M').actualBoundingBoxAscent || size * 0.72;
-  const caretW = size * 0.14;
 
   const advances = letters.map(l => sctx.measureText(l.char).width);
-  let totalW = caretW;
+  let totalW = 0;
   for (let i = 0; i < letters.length; i++) totalW += advances[i] * Math.max(0, Math.min(letters[i].progress, 1));
 
   let x = SIM/2 - totalW/2;
@@ -680,11 +665,6 @@ function drawLetters(box){
     }
     x += colW;
   }
-
-  const cx = x + caretW/2;
-  const cy = baseY - capH*0.38;
-  caretFieldPos[0] = cx / SIM;
-  caretFieldPos[1] = 1 - cy / SIM;
 }
 
 function redrawSource(){
@@ -868,8 +848,6 @@ function frame(now){
   gl.uniform1f(uFin.pointerStr, params.pull * ptrHover * 0.35);
   gl.uniform1f(uFin.pointerR, 0.10 + params.reach * 0.40);
   gl.uniform4fv(uFin.blobs, blobBuf);
-  gl.uniform2f(uFin.caretUv, caretFieldPos[0], caretFieldPos[1]);
-  gl.uniform1f(uFin.caretOn, currentArt.type === 'text' ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);

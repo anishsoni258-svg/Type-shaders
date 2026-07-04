@@ -22,7 +22,6 @@
     --ink:#111110;
     --mid:#8f8f8a;
     --line:#c3c3bf;
-    --fill:#b3b3af;
     --dot:#bcbcb8;
   }
   *{ box-sizing:border-box; }
@@ -165,6 +164,12 @@
     border:1px solid var(--line);
     border-radius:999px;
     background-color:transparent;
+    background-image:
+      radial-gradient(circle 3px at 50% 10%, var(--dot) 97%, transparent 100%),
+      radial-gradient(circle 3px at 50% 30%, var(--dot) 97%, transparent 100%),
+      radial-gradient(circle 3px at 50% 50%, var(--dot) 97%, transparent 100%),
+      radial-gradient(circle 3px at 50% 70%, var(--dot) 97%, transparent 100%),
+      radial-gradient(circle 3px at 50% 90%, var(--dot) 97%, transparent 100%);
     cursor:pointer;
   }
   .vs input[type=range]:focus-visible{ outline:1px solid var(--ink); outline-offset:4px; }
@@ -876,31 +881,13 @@ function frame(now){
 const status = document.getElementById('status');
 const setStatus = msg => { status.textContent = msg; };
 
-/* fader chrome: five detent dots plus a grey fill capsule running from
-   the centre mark to the knob, painted as layered background gradients */
-function paintSlider(el){
-  const min = Number(el.min), max = Number(el.max);
-  const t = (Number(el.value) - min) / (max - min);
-  const a = (Math.min(t, 0.5) * 100).toFixed(2);
-  const b = (Math.max(t, 0.5) * 100).toFixed(2);
-  const dots = [10, 30, 50, 70, 90]
-    .map(p => `radial-gradient(circle 3px at 50% ${100 - p}%, var(--dot) 97%, transparent 100%)`)
-    .join(',');
-  el.style.backgroundImage =
-    `${dots}, linear-gradient(to top, transparent ${a}%, var(--fill) ${a}%, var(--fill) ${b}%, transparent ${b}%)`;
-  // dots span the full capsule; the fill is a narrower inset column
-  el.style.backgroundSize = `100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 58% 100%`;
-  el.style.backgroundPosition = `center, center, center, center, center, center`;
-  el.style.backgroundRepeat = 'no-repeat';
-}
-
 const sliders = {};
 for (const id of ['liquidity','weight','drip','pull','reach','motion','speed','flow']){
   const el = document.getElementById(id);
   const out = document.getElementById(id + '-out');
   sliders[id] = { el, out };
   el.value = params[id];
-  const show = () => { out.textContent = Number(el.value).toFixed(2); paintSlider(el); };
+  const show = () => { out.textContent = Number(el.value).toFixed(2); };
   show();
   el.addEventListener('input', () => {
     params[id] = Number(el.value);
@@ -920,7 +907,6 @@ document.getElementById('reset').addEventListener('click', () => {
   for (const id in sliders){
     sliders[id].el.value = params[id];
     sliders[id].out.textContent = Number(params[id]).toFixed(2);
-    paintSlider(sliders[id].el);
   }
   blobs.length = 0;
   fieldDirty = true;

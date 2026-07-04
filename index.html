@@ -17,17 +17,19 @@
 <body>
 <style>
   :root{
-    --paper:#fafaf7;
+    --page:#d7d7d4;
+    --card:#e4e4e1;
     --ink:#111110;
-    --mid:#8a8a82;
-    --line:#dededa;
-    --canvas-frame:#efefeb;
+    --mid:#8f8f8a;
+    --line:#c3c3bf;
+    --fill:#b3b3af;
+    --dot:#bcbcb8;
   }
   *{ box-sizing:border-box; }
-  html,body{ height:100%; }
+  html,body{ min-height:100%; }
   body{
     margin:0;
-    background:var(--paper);
+    background:var(--page);
     color:var(--ink);
     font-family:ui-monospace,"SF Mono","Cascadia Mono","JetBrains Mono",Menlo,Consolas,monospace;
     font-size:12px;
@@ -35,23 +37,66 @@
     -webkit-font-smoothing:antialiased;
   }
   #app{
+    max-width:760px;
+    margin:0 auto;
+    padding:34px 22px 26px;
     display:flex;
-    height:100vh;
-    height:100dvh;
+    flex-direction:column;
+    gap:20px;
   }
-  /* ---------- canvas stage ---------- */
-  #stage{
-    flex:1 1 auto;
+  /* ---------- header: profiles row ---------- */
+  #bar{
+    display:flex;
+    justify-content:space-between;
+    align-items:flex-start;
+    padding:0 6px;
+  }
+  #bar .eyebrow{
+    color:var(--mid);
+    font-size:12px;
+    letter-spacing:.22em;
+    margin-bottom:2px;
+  }
+  #word{
+    font:inherit;
+    font-size:17px;
+    font-weight:700;
+    letter-spacing:.18em;
+    text-transform:uppercase;
+    color:var(--ink);
+    background:none;
+    border:none;
+    padding:0;
+    width:16ch;
+  }
+  #word:focus-visible{ outline:1px solid var(--ink); outline-offset:4px; }
+  .plusbtn{
     position:relative;
-    min-width:0;
-    background:var(--canvas-frame);
-    padding:16px;
+    overflow:hidden;
+    cursor:pointer;
+    font-size:34px;
+    font-weight:300;
+    line-height:1;
+    color:var(--ink);
+    padding:2px 8px;
+    user-select:none;
   }
+  .plusbtn:hover{ color:var(--mid); }
+  .plusbtn input{ position:absolute; width:1px; height:1px; opacity:0; }
+  .plusbtn:focus-within{ outline:1px solid var(--ink); outline-offset:3px; }
+  #status{
+    margin:-14px 6px 0;
+    min-height:14px;
+    color:var(--mid);
+    font-size:10px;
+    letter-spacing:.04em;
+  }
+  /* ---------- canvas display card ---------- */
   #stage-inner{
     position:relative;
     width:100%;
-    height:100%;
-    border:1px solid var(--line);
+    aspect-ratio:16/10;
+    border-radius:26px;
     background:#fff;
     overflow:hidden;
   }
@@ -65,7 +110,7 @@
     position:absolute; inset:0;
     display:none;
     align-items:center; justify-content:center;
-    background:rgba(250,250,247,.88);
+    background:rgba(215,215,212,.9);
     color:var(--ink);
     letter-spacing:.14em;
     text-transform:uppercase;
@@ -79,143 +124,109 @@
     align-items:center; justify-content:center;
     padding:32px; text-align:center; color:var(--mid);
   }
-  /* ---------- control rail ---------- */
-  #rail{
-    flex:0 0 304px;
+  /* ---------- fader bank ---------- */
+  #bank{
+    position:relative;
+    display:flex;
+    justify-content:center;
+    gap:18px;
+    padding:16px 44px 8px;
+    overflow-x:auto;
+  }
+  .bank-marks{
+    position:absolute;
+    top:16px;
+    bottom:64px;
     display:flex;
     flex-direction:column;
-    border-left:1px solid var(--line);
-    background:var(--paper);
-    overflow-y:auto;
-  }
-  header{
-    padding:20px 20px 16px;
-  }
-  header h1{
-    margin:0;
-    font-size:20px;
-    font-weight:700;
-    letter-spacing:.04em;
-  }
-  header p{
-    margin:6px 0 0;
-    color:var(--mid);
-    font-size:11px;
-    letter-spacing:.02em;
-  }
-  .section{
-    border-top:1px solid var(--line);
-    padding:14px 20px 18px;
-  }
-  .section > h2{
-    margin:0 0 12px;
-    font-size:10px;
-    font-weight:500;
-    letter-spacing:.16em;
-    text-transform:uppercase;
-    color:var(--mid);
-  }
-  .ctl{ margin-bottom:14px; }
-  .ctl:last-child{ margin-bottom:0; }
-  .ctl-head{
-    display:flex;
     justify-content:space-between;
-    align-items:baseline;
-    margin-bottom:6px;
-  }
-  .ctl-head label{
-    font-size:11px;
-    letter-spacing:.08em;
-    text-transform:uppercase;
-  }
-  .ctl-head .hint{
-    display:block;
+    align-items:center;
     color:var(--mid);
-    font-size:10px;
-    text-transform:none;
-    letter-spacing:.02em;
+    font-size:13px;
+    pointer-events:none;
   }
-  .ctl-head output{
-    font-variant-numeric:tabular-nums;
-    font-size:11px;
-    color:var(--ink);
+  .bank-marks.left{ left:14px; }
+  .bank-marks.right{ right:14px; }
+  .vs{
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:9px;
+    flex:0 0 auto;
   }
-  input[type=range]{
+  .vs input[type=range]{
     appearance:none;
     -webkit-appearance:none;
-    width:100%;
-    height:18px;
+    writing-mode:vertical-lr;
+    direction:rtl;
+    width:42px;
+    height:236px;
     margin:0;
-    background:transparent;
+    border:1px solid var(--line);
+    border-radius:999px;
+    background-color:transparent;
     cursor:pointer;
   }
-  input[type=range]:focus-visible{ outline:1px solid var(--ink); outline-offset:3px; }
-  input[type=range]::-webkit-slider-runnable-track{
-    height:1px; background:var(--ink);
-  }
-  input[type=range]::-webkit-slider-thumb{
+  .vs input[type=range]:focus-visible{ outline:1px solid var(--ink); outline-offset:4px; }
+  .vs input[type=range]::-webkit-slider-runnable-track{ background:transparent; }
+  .vs input[type=range]::-webkit-slider-thumb{
     -webkit-appearance:none;
-    width:11px; height:11px;
-    margin-top:-5px;
+    width:26px; height:26px;
+    border-radius:50%;
     background:var(--ink);
-    border:none; border-radius:0;
+    border:none;
   }
-  input[type=range]::-moz-range-track{ height:1px; background:var(--ink); }
-  input[type=range]::-moz-range-thumb{
-    width:11px; height:11px;
+  .vs input[type=range]::-moz-range-track{ background:transparent; }
+  .vs input[type=range]::-moz-range-thumb{
+    width:26px; height:26px;
+    border-radius:50%;
     background:var(--ink);
-    border:none; border-radius:0;
+    border:none;
   }
-  .row{ display:flex; gap:8px; }
-  button, .filebtn{
+  .vs-code{
+    font-size:10px;
+    letter-spacing:.18em;
+    color:var(--ink);
+  }
+  .vs output{
+    font-variant-numeric:tabular-nums;
+    font-size:10px;
+    color:var(--mid);
+  }
+  #bank-hint{
+    text-align:center;
+    color:var(--mid);
+    font-size:10px;
+    letter-spacing:.05em;
+    margin:-6px 0 0;
+  }
+  /* ---------- action row ---------- */
+  #actions{
+    display:flex;
+    justify-content:center;
+    gap:10px;
+  }
+  button{
     appearance:none;
     font:inherit;
     font-size:11px;
-    letter-spacing:.08em;
+    letter-spacing:.14em;
     text-transform:uppercase;
-    background:var(--paper);
+    background:transparent;
     color:var(--ink);
     border:1px solid var(--ink);
-    border-radius:0;
-    padding:8px 12px;
+    border-radius:999px;
+    padding:9px 22px;
     cursor:pointer;
-    flex:1;
-    text-align:center;
   }
-  button:hover, .filebtn:hover{ background:var(--ink); color:var(--paper); }
-  button:focus-visible, .filebtn:focus-within{ outline:1px solid var(--ink); outline-offset:3px; }
-  button[aria-pressed="true"]{ background:var(--ink); color:var(--paper); }
-  .filebtn input{ position:absolute; width:1px; height:1px; opacity:0; }
-  .filebtn{ position:relative; overflow:hidden; }
-  input[type=text]{
-    font:inherit;
-    width:100%;
-    border:1px solid var(--line);
-    border-radius:0;
-    background:#fff;
-    color:var(--ink);
-    padding:8px 10px;
-  }
-  input[type=text]:focus-visible{ outline:1px solid var(--ink); outline-offset:2px; }
-  #status{
-    margin:10px 0 0;
-    min-height:16px;
-    color:var(--mid);
-    font-size:10px;
-    letter-spacing:.02em;
-  }
+  button:hover{ background:var(--ink); color:var(--page); }
+  button:focus-visible{ outline:1px solid var(--ink); outline-offset:3px; }
+  button[aria-pressed="true"]{ background:var(--ink); color:var(--page); }
   footer{
-    margin-top:auto;
-    border-top:1px solid var(--line);
-    padding:14px 20px;
+    text-align:center;
     color:var(--mid);
     font-size:10px;
-    letter-spacing:.04em;
-  }
-  @media (max-width:760px){
-    #app{ flex-direction:column; }
-    #stage{ flex:0 0 55vh; }
-    #rail{ flex:1; border-left:none; border-top:1px solid var(--line); }
+    letter-spacing:.06em;
   }
   /* ---------- export modal ---------- */
   #exportOverlay{
@@ -230,9 +241,9 @@
   #exportPanel{
     width:100%; max-width:640px;
     max-height:80vh;
-    background:var(--paper);
-    border:1px solid var(--ink);
-    padding:20px;
+    background:var(--page);
+    border-radius:22px;
+    padding:22px;
     display:flex;
     flex-direction:column;
   }
@@ -241,7 +252,7 @@
     justify-content:space-between;
     align-items:center;
     font-size:12px;
-    letter-spacing:.08em;
+    letter-spacing:.14em;
     text-transform:uppercase;
     margin-bottom:10px;
   }
@@ -254,6 +265,8 @@
     color:var(--ink);
     padding:0 2px;
   }
+  #exportHead button:hover{ background:none; color:var(--mid); }
+  .hint{ color:var(--mid); font-size:10px; letter-spacing:.03em; }
   #exportCode{
     flex:1;
     min-height:280px;
@@ -263,126 +276,58 @@
     font-size:10.5px;
     line-height:1.5;
     color:var(--ink);
-    background:#fff;
+    background:var(--card);
     border:1px solid var(--line);
-    padding:10px;
+    border-radius:14px;
+    padding:12px;
     white-space:pre;
     overflow:auto;
   }
   #exportCode:focus-visible{ outline:1px solid var(--ink); outline-offset:2px; }
+  .row{ display:flex; gap:8px; justify-content:center; }
+  @media (max-width:560px){
+    #bank{ gap:10px; padding:16px 34px 8px; }
+    .vs input[type=range]{ width:36px; height:200px; }
+  }
 </style>
 
 <div id="app">
-  <div id="stage">
-    <div id="stage-inner">
-      <canvas id="view"></canvas>
-      <div id="drop-hint">Drop SVG to melt</div>
-      <div id="fallback">This tool needs WebGL2. Try a current version of Chrome, Firefox, Safari or Edge.</div>
+  <div id="bar">
+    <div>
+      <div class="eyebrow">LIQUID TYPE</div>
+      <input type="text" id="word" value="liquid" maxlength="24" autocomplete="off" spellcheck="false" aria-label="Test word — type to retitle">
     </div>
+    <label class="plusbtn" title="Upload SVG (transparent PNG works too)">+<input type="file" id="file" accept=".svg,image/svg+xml,image/png"></label>
+  </div>
+  <p id="status">type to retitle &middot; + uploads an SVG &middot; drag &amp; drop works too</p>
+
+  <div id="stage-inner">
+    <canvas id="view"></canvas>
+    <div id="drop-hint">Drop SVG to melt</div>
+    <div id="fallback">This tool needs WebGL2. Try a current version of Chrome, Firefox, Safari or Edge.</div>
   </div>
 
-  <div id="rail">
-    <header>
-      <h1>LIQUID TYPE</h1>
-      <p>Shader 01 — silhouette study<br>gooey blob logotype, black on paper</p>
-    </header>
-
-    <div class="section">
-      <h2>Source</h2>
-      <div class="row" style="margin-bottom:10px">
-        <label class="filebtn">Upload SVG<input type="file" id="file" accept=".svg,image/svg+xml,image/png"></label>
-      </div>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="word">Test word<span class="hint">quick preview without a file</span></label>
-        </div>
-        <input type="text" id="word" value="liquid" maxlength="24" autocomplete="off" spellcheck="false">
-      </div>
-      <p id="status">drag &amp; drop works too · transparent PNG also accepted</p>
-    </div>
-
-    <div class="section">
-      <h2>Silhouette</h2>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="liquidity">Liquidity<span class="hint">rounding &amp; letter fusion</span></label>
-          <output id="liquidity-out"></output>
-        </div>
-        <input type="range" id="liquidity" min="0" max="1" step="0.01">
-      </div>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="weight">Weight<span class="hint">thin ← stroke mass → fat</span></label>
-          <output id="weight-out"></output>
-        </div>
-        <input type="range" id="weight" min="-1" max="1" step="0.01">
-      </div>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="drip">Drip<span class="hint">occasional hanging tendrils</span></label>
-          <output id="drip-out"></output>
-        </div>
-        <input type="range" id="drip" min="0" max="1" step="0.01">
-      </div>
-    </div>
-
-    <div class="section">
-      <h2>Motion</h2>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="motion">Motion<span class="hint">how far the edge wanders</span></label>
-          <output id="motion-out"></output>
-        </div>
-        <input type="range" id="motion" min="0" max="1" step="0.01">
-      </div>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="speed">Speed<span class="hint">slow ooze ← clock → fast ripple</span></label>
-          <output id="speed-out"></output>
-        </div>
-        <input type="range" id="speed" min="0" max="2" step="0.01">
-      </div>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="flow">Flow scale<span class="hint">size of the waves</span></label>
-          <output id="flow-out"></output>
-        </div>
-        <input type="range" id="flow" min="0.4" max="2.5" step="0.01">
-      </div>
-    </div>
-
-    <div class="section">
-      <h2>Cursor</h2>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="pull">Pull<span class="hint">recoil ← drag the goo → reach</span></label>
-          <output id="pull-out"></output>
-        </div>
-        <input type="range" id="pull" min="-1" max="1" step="0.01">
-      </div>
-      <div class="ctl">
-        <div class="ctl-head">
-          <label for="reach">Reach<span class="hint">size of the pointer's pull</span></label>
-          <output id="reach-out"></output>
-        </div>
-        <input type="range" id="reach" min="0" max="1" step="0.01">
-      </div>
-      <p class="hint" style="margin:2px 0 0">Move over the canvas to drag · click to drop a blob</p>
-    </div>
-
-    <div class="section">
-      <h2>View</h2>
-      <div class="row">
-        <button id="invert" aria-pressed="false">Invert</button>
-        <button id="reset">Reset</button>
-      </div>
-      <div class="row" style="margin-top:8px">
-        <button id="exportBtn">Export</button>
-      </div>
-    </div>
-
-    <footer>SDF goo · blur-threshold fusion · v0.5</footer>
+  <div id="bank">
+    <div class="bank-marks left"><span>+</span><span>0</span><span>&minus;</span></div>
+    <div class="bank-marks right"><span>+</span><span>0</span><span>&minus;</span></div>
+    <div class="vs"><input type="range" id="liquidity" min="0" max="1" step="0.01" aria-label="Liquidity — rounding and letter fusion" title="Liquidity — rounding &amp; letter fusion"><span class="vs-code">LIQ</span><output id="liquidity-out"></output></div>
+    <div class="vs"><input type="range" id="weight" min="-1" max="1" step="0.01" aria-label="Weight — stroke mass" title="Weight — thin &#8592; stroke mass &#8594; fat"><span class="vs-code">WGT</span><output id="weight-out"></output></div>
+    <div class="vs"><input type="range" id="drip" min="0" max="1" step="0.01" aria-label="Drip — hanging tendrils" title="Drip — occasional hanging tendrils"><span class="vs-code">DRP</span><output id="drip-out"></output></div>
+    <div class="vs"><input type="range" id="motion" min="0" max="1" step="0.01" aria-label="Motion — how far the edge wanders" title="Motion — how far the edge wanders"><span class="vs-code">MOT</span><output id="motion-out"></output></div>
+    <div class="vs"><input type="range" id="speed" min="0" max="2" step="0.01" aria-label="Speed — slow ooze to fast ripple" title="Speed — slow ooze &#8592; clock &#8594; fast ripple"><span class="vs-code">SPD</span><output id="speed-out"></output></div>
+    <div class="vs"><input type="range" id="flow" min="0.4" max="2.5" step="0.01" aria-label="Flow scale — size of the waves" title="Flow scale — size of the waves"><span class="vs-code">FLW</span><output id="flow-out"></output></div>
+    <div class="vs"><input type="range" id="pull" min="-1" max="1" step="0.01" aria-label="Pull — cursor recoil to reach" title="Pull — recoil &#8592; drag the goo &#8594; reach"><span class="vs-code">PUL</span><output id="pull-out"></output></div>
+    <div class="vs"><input type="range" id="reach" min="0" max="1" step="0.01" aria-label="Reach — size of the pointer's pull" title="Reach — size of the pointer's pull"><span class="vs-code">RCH</span><output id="reach-out"></output></div>
   </div>
+  <p id="bank-hint">move over the canvas to drag &middot; click to drop a blob</p>
+
+  <div id="actions">
+    <button id="invert" aria-pressed="false">Invert</button>
+    <button id="reset">Reset</button>
+    <button id="exportBtn">Export</button>
+  </div>
+
+  <footer>SDF goo &middot; blur-threshold fusion &middot; v0.6</footer>
 </div>
 
 <div id="exportOverlay">
@@ -931,13 +876,31 @@ function frame(now){
 const status = document.getElementById('status');
 const setStatus = msg => { status.textContent = msg; };
 
+/* fader chrome: five detent dots plus a grey fill capsule running from
+   the centre mark to the knob, painted as layered background gradients */
+function paintSlider(el){
+  const min = Number(el.min), max = Number(el.max);
+  const t = (Number(el.value) - min) / (max - min);
+  const a = (Math.min(t, 0.5) * 100).toFixed(2);
+  const b = (Math.max(t, 0.5) * 100).toFixed(2);
+  const dots = [10, 30, 50, 70, 90]
+    .map(p => `radial-gradient(circle 3px at 50% ${100 - p}%, var(--dot) 97%, transparent 100%)`)
+    .join(',');
+  el.style.backgroundImage =
+    `${dots}, linear-gradient(to top, transparent ${a}%, var(--fill) ${a}%, var(--fill) ${b}%, transparent ${b}%)`;
+  // dots span the full capsule; the fill is a narrower inset column
+  el.style.backgroundSize = `100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 58% 100%`;
+  el.style.backgroundPosition = `center, center, center, center, center, center`;
+  el.style.backgroundRepeat = 'no-repeat';
+}
+
 const sliders = {};
 for (const id of ['liquidity','weight','drip','pull','reach','motion','speed','flow']){
   const el = document.getElementById(id);
   const out = document.getElementById(id + '-out');
   sliders[id] = { el, out };
   el.value = params[id];
-  const show = () => { out.textContent = Number(el.value).toFixed(2); };
+  const show = () => { out.textContent = Number(el.value).toFixed(2); paintSlider(el); };
   show();
   el.addEventListener('input', () => {
     params[id] = Number(el.value);
@@ -957,6 +920,7 @@ document.getElementById('reset').addEventListener('click', () => {
   for (const id in sliders){
     sliders[id].el.value = params[id];
     sliders[id].out.textContent = Number(params[id]).toFixed(2);
+    paintSlider(sliders[id].el);
   }
   blobs.length = 0;
   fieldDirty = true;

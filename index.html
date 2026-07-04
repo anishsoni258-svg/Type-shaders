@@ -391,7 +391,12 @@
       <span>Export embed code</span>
       <button id="exportClose" aria-label="Close">&times;</button>
     </div>
-    <p class="hint" style="margin:0 0 10px">Self-contained snippet — current slider settings baked in as defaults. Paste it anywhere.</p>
+    <p class="hint" style="margin:0 0 10px">Self-contained snippet — current settings baked in as defaults. Paste it anywhere.</p>
+    <div class="row" style="margin-bottom:10px">
+      <button id="exportModeAmbient" aria-pressed="true">Ambient loop</button>
+      <button id="exportModeInteractive" aria-pressed="false">Interactive</button>
+    </div>
+    <p id="exportModeHint" class="hint" style="margin:0 0 10px"></p>
     <textarea id="exportCode" readonly spellcheck="false"></textarea>
     <div class="row" style="margin-top:10px">
       <button id="exportCopy">Copy code</button>
@@ -969,7 +974,7 @@ document.getElementById('reset').addEventListener('click', () => {
 /*  interactive cursor-drag / click-blobs are left out of the export  */
 /*  on purpose to keep the snippet small — this ships the idle loop.  */
 /* ------------------------------------------------------------------ */
-const EXPORT_FRAG = String.raw`vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
+const EXPORT_NOISE = String.raw`vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
 vec4 mod289(vec4 x){return x - floor(x*(1.0/289.0))*289.0;}
 vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
 vec4 taylorInvSqrt(vec4 r){return 1.79284291400159 - 0.85373472095314*r;}
@@ -1015,7 +1020,9 @@ float snoise(vec3 v){
   m = m*m;
   return 42.0 * dot(m*m, vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
 }
-float fbm(vec3 p){ return 0.72*snoise(p) + 0.28*snoise(p*2.17 + 11.3); }
+float fbm(vec3 p){ return 0.72*snoise(p) + 0.28*snoise(p*2.17 + 11.3); }`;
+
+const EXPORT_FRAG = EXPORT_NOISE + String.raw`
 
 void main(){
   vec2 p = vUv - 0.5;
@@ -1045,7 +1052,49 @@ void main(){
   outC = vec4(mix(bg, ink, s), 1.0);
 }`;
 
-function buildExportSnippet(){
+const EXPORT_FRAG_INTERACTIVE = EXPORT_NOISE + String.raw`
+
+void main(){
+  vec2 p = vUv - 0.5;
+  if (uAspect >= 1.0) p.x *= uAspect; else p.y /= uAspect;
+  vec2 baseUv = p + 0.5;
+  vec2 fuv = baseUv;
+
+  float t = uTime;
+  vec2 q = fuv * (3.0*uFlow);
+  vec2 warp = vec2(
+    fbm(vec3(q, t)),
+    fbm(vec3(q + vec2(5.2,1.3), t + 4.7)));
+  fuv += warp * (uMotion*0.05);
+
+  float dn = snoise(vec3(fuv.x*(4.0*uFlow), 3.7, t*0.4));
+  float spike = pow(smoothstep(0.3, 1.0, dn), 2.0);
+  fuv.y += uDrip * 0.10 * spike;
+
+  vec2 toP = baseUv - uPointer;
+  float infl = exp(-dot(toP, toP) / max(uPointerR*uPointerR, 1e-5)) * uPointerStr;
+  fuv -= toP * infl;
+
+  float a = texture(uField, fuv).a;
+  vec2 inb = step(vec2(0.0), fuv) * step(fuv, vec2(1.0));
+  a *= inb.x * inb.y;
+
+  for (int i = 0; i < 8; i++){
+    vec2 bd = baseUv - uBlobs[i].xy;
+    float br = uBlobs[i].w;
+    a += uBlobs[i].z * exp(-dot(bd, bd) / max(br*br, 1e-5));
+  }
+  a = min(a, 1.0);
+
+  float aa = max(fwidth(a), 0.0025);
+  float s = smoothstep(uThresh - aa, uThresh + aa, a);
+
+  vec3 ink = mix(vec3(0.055), vec3(0.985), uInvert);
+  vec3 bg = mix(vec3(0.985), vec3(0.055), uInvert);
+  outC = vec4(mix(bg, ink, s), 1.0);
+}`;
+
+function bakeFieldPng(){
   // downsample the baked field before export — the silhouette is
   // inherently soft-edged, and the exported shader bilinear-samples it
   // anyway, so full SIM resolution just bloats the payload for nothing
@@ -1056,7 +1105,11 @@ function buildExportSnippet(){
   sm.imageSmoothingEnabled = true;
   sm.imageSmoothingQuality = 'high';
   sm.drawImage(field, 0, 0, SIM, SIM, 0, 0, EXPORT_RES, EXPORT_RES);
-  const png = small.toDataURL('image/png');
+  return small.toDataURL('image/png');
+}
+
+function buildExportSnippet(){
+  const png = bakeFieldPng();
   const cfg = {
     thresh: Number((Math.min(0.9, Math.max(0.1, 0.5 - params.weight*0.28))).toFixed(3)),
     motion: params.motion,
@@ -1165,12 +1218,192 @@ ${EXPORT_FRAG.replace(/`/g, '\\`')}\`;
 <\/script>`;
 }
 
+function buildInteractiveExportSnippet(){
+  const png = bakeFieldPng();
+  const cfg = {
+    thresh: Number((Math.min(0.9, Math.max(0.1, 0.5 - params.weight*0.28))).toFixed(3)),
+    motion: params.motion,
+    drip:   params.drip,
+    flow:   params.flow,
+    speed:  reducedMotion ? 0 : params.speed,
+    invert: invert ? 1 : 0,
+    pull:   params.pull,
+    reach:  params.reach,
+  };
+  return `<!-- Liquid Type — interactive embed. Self-contained, no dependencies.
+     Bakes the current silhouette as a PNG and replays it with full
+     cursor-drag and click-to-drop-blob interaction, plus ambient motion
+     (domain-warp ooze + drip). No control panel — settings are fixed
+     at the values baked in below. Sizes to fill its container; drop it
+     into a hero/section and give that container real dimensions. -->
+<canvas id="liquid-embed" style="width:100%;height:100%;display:block;background:#${invert?'111110':'fafaf7'};touch-action:none"></canvas>
+<script>
+(() => {
+  const CFG = ${JSON.stringify(cfg, null, 2)};
+  const FIELD_PNG = "${png}";
+  const canvas = document.getElementById('liquid-embed');
+  const gl = canvas.getContext('webgl2', { antialias:false, alpha:false });
+  if (!gl) { canvas.replaceWith(Object.assign(new Image(), { src: FIELD_PNG, style: canvas.style.cssText })); return; }
+
+  const VERT = \`#version 300 es
+layout(location=0) in vec2 aPos;
+out vec2 vUv;
+void main(){ vUv = aPos*0.5+0.5; gl_Position = vec4(aPos,0.,1.); }\`;
+
+  const FRAG = \`#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 outC;
+uniform sampler2D uField;
+uniform float uTime, uAspect, uThresh, uMotion, uDrip, uFlow, uInvert;
+uniform vec2 uPointer;
+uniform float uPointerStr, uPointerR;
+uniform vec4 uBlobs[8];
+${EXPORT_FRAG_INTERACTIVE.replace(/`/g, '\\`')}\`;
+
+  function compile(type, src){
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+
+  const U = n => gl.getUniformLocation(prog, n);
+  const u = { field:U('uField'), time:U('uTime'), aspect:U('uAspect'), thresh:U('uThresh'),
+              motion:U('uMotion'), drip:U('uDrip'), flow:U('uFlow'), invert:U('uInvert'),
+              pointer:U('uPointer'), pointerStr:U('uPointerStr'), pointerR:U('uPointerR'),
+              blobs:U('uBlobs[0]') };
+
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  const img = new Image();
+  img.onload = () => {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  };
+  img.src = FIELD_PNG;
+
+  function resize(){
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+  }
+  new ResizeObserver(resize).observe(canvas);
+
+  const MAXBLOBS = 8, BLOB_LIFE = 2.6;
+  const blobs = [];
+  const blobBuf = new Float32Array(MAXBLOBS * 4);
+  let ptr = [0.5, 0.5], ptrTarget = [0.5, 0.5];
+  let ptrHover = 0, ptrHoverTarget = 0;
+
+  function toField(e){
+    const r = canvas.getBoundingClientRect();
+    let px = (e.clientX - r.left) / r.width  - 0.5;
+    let py = (1 - (e.clientY - r.top) / r.height) - 0.5;
+    const aspect = canvas.width / Math.max(canvas.height, 1);
+    if (aspect >= 1) px *= aspect; else py /= aspect;
+    return [px + 0.5, py + 0.5];
+  }
+  canvas.addEventListener('pointermove', e => { ptrTarget = toField(e); ptrHoverTarget = 1; });
+  canvas.addEventListener('pointerenter', () => { ptrHoverTarget = 1; });
+  canvas.addEventListener('pointerleave', () => { ptrHoverTarget = 0; });
+  canvas.addEventListener('pointerdown', e => {
+    const f = toField(e);
+    ptrTarget = f;
+    blobs.push({ x: f[0], y: f[1], t0: performance.now() / 1000 });
+    if (blobs.length > MAXBLOBS) blobs.shift();
+  });
+
+  let t = 0, last = performance.now();
+  function frame(now){
+    const dt = Math.min((now - last)/1000, 0.1);
+    last = now;
+    t += dt * CFG.speed * 0.6;
+
+    ptr[0] += (ptrTarget[0] - ptr[0]) * 0.08;
+    ptr[1] += (ptrTarget[1] - ptr[1]) * 0.08;
+    ptrHover += (ptrHoverTarget - ptrHover) * 0.1;
+
+    const nowSec = now / 1000;
+    for (let k = blobs.length - 1; k >= 0; k--){
+      if (nowSec - blobs[k].t0 > BLOB_LIFE) blobs.splice(k, 1);
+    }
+    blobBuf.fill(0);
+    for (let k = 0; k < blobs.length; k++){
+      const life = 1 - (nowSec - blobs[k].t0) / BLOB_LIFE;
+      blobBuf[k*4]   = blobs[k].x;
+      blobBuf[k*4+1] = blobs[k].y;
+      blobBuf[k*4+2] = life * life * 0.95;
+      blobBuf[k*4+3] = 0.055 * (0.55 + 0.45 * life);
+    }
+
+    resize();
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(u.field, 0);
+    gl.uniform1f(u.time, t);
+    gl.uniform1f(u.aspect, canvas.width / Math.max(canvas.height, 1));
+    gl.uniform1f(u.thresh, CFG.thresh);
+    gl.uniform1f(u.motion, CFG.motion);
+    gl.uniform1f(u.drip, CFG.drip);
+    gl.uniform1f(u.flow, CFG.flow);
+    gl.uniform1f(u.invert, CFG.invert);
+    gl.uniform2f(u.pointer, ptr[0], ptr[1]);
+    gl.uniform1f(u.pointerStr, CFG.pull * ptrHover * 0.35);
+    gl.uniform1f(u.pointerR, 0.10 + CFG.reach * 0.40);
+    gl.uniform4fv(u.blobs, blobBuf);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+<\/script>`;
+}
+
 const exportOverlay = document.getElementById('exportOverlay');
 const exportCode = document.getElementById('exportCode');
 const exportCopyBtn = document.getElementById('exportCopy');
+const exportModeHint = document.getElementById('exportModeHint');
+const exportModeBtns = {
+  ambient: document.getElementById('exportModeAmbient'),
+  interactive: document.getElementById('exportModeInteractive'),
+};
+let exportMode = 'ambient';
+
+function renderExport(){
+  exportCode.value = exportMode === 'interactive' ? buildInteractiveExportSnippet() : buildExportSnippet();
+  exportModeHint.textContent = exportMode === 'interactive'
+    ? 'Full cursor-drag and click-to-drop-blob interaction, no control panel. Sizes to its container — give that container real dimensions.'
+    : 'Ambient loop only (no cursor/blob interaction) — smaller file, good for decorative use alongside other content.';
+  for (const key in exportModeBtns) exportModeBtns[key].setAttribute('aria-pressed', String(key === exportMode));
+}
+exportModeBtns.ambient.addEventListener('click', () => { exportMode = 'ambient'; renderExport(); });
+exportModeBtns.interactive.addEventListener('click', () => { exportMode = 'interactive'; renderExport(); });
 
 document.getElementById('exportBtn').addEventListener('click', () => {
-  exportCode.value = buildExportSnippet();
+  renderExport();
   exportOverlay.classList.add('open');
   exportCode.focus();
   exportCode.select();

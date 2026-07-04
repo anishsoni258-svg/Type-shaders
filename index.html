@@ -50,12 +50,31 @@
     align-items:flex-start;
     padding:0 6px;
   }
+  .eyebrow-row{
+    display:flex;
+    align-items:baseline;
+    gap:10px;
+    margin-bottom:2px;
+  }
   #bar .eyebrow{
     color:var(--mid);
     font-size:12px;
     letter-spacing:.22em;
-    margin-bottom:2px;
   }
+  #effect{
+    appearance:none;
+    -webkit-appearance:none;
+    font:inherit;
+    font-size:12px;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--ink);
+    background:none;
+    border:none;
+    padding:0 2px;
+    cursor:pointer;
+  }
+  #effect:focus-visible{ outline:1px solid var(--ink); outline-offset:3px; }
   #word{
     font:inherit;
     font-size:17px;
@@ -299,7 +318,13 @@
 <div id="app">
   <div id="bar">
     <div>
-      <div class="eyebrow">LIQUID TYPE</div>
+      <div class="eyebrow-row">
+        <span class="eyebrow">EFFECT</span>
+        <select id="effect" aria-label="Effect">
+          <option value="liquid">Liquid ⌄</option>
+          <option value="spikes">Spikes ⌄</option>
+        </select>
+      </div>
       <input type="text" id="word" value="liquid" maxlength="24" autocomplete="off" spellcheck="false" aria-label="Test word — type to retitle">
     </div>
     <label class="plusbtn" title="Upload SVG (transparent PNG works too)">+<input type="file" id="file" accept=".svg,image/svg+xml,image/png"></label>
@@ -389,7 +414,7 @@ layout(location=0) in vec2 aPos;
 out vec2 vUv;
 void main(){ vUv = aPos*0.5+0.5; gl_Position = vec4(aPos,0.,1.); }`;
 
-const FINAL_FRAG = `#version 300 es
+const FRAG_COMMON = `#version 300 es
 precision highp float;
 in vec2 vUv; out vec4 outC;
 uniform sampler2D uField;
@@ -452,7 +477,9 @@ float snoise(vec3 v){
 float fbm(vec3 p){
   return 0.72*snoise(p) + 0.28*snoise(p*2.17 + 11.3);
 }
+`;
 
+const FINAL_FRAG = FRAG_COMMON + `
 void main(){
   /* contain-fit the square field in the canvas */
   vec2 p = vUv - 0.5;
@@ -507,6 +534,55 @@ void main(){
   outC = vec4(mix(bg, ink, s), 1.0);
 }`;
 
+/* ------------------------------------------------------------------ */
+/*  SPIKES: sharp ridged protrusions grow from the edge band — the     */
+/*  opposite gesture to liquid rounding. same field + cursor + blobs.  */
+/*  fader mapping (first pass): DRP = spike length, FLW = spike count,  */
+/*  MOT = jitter, WGT = mass, SPD = animation, LIQ = base softness.     */
+/* ------------------------------------------------------------------ */
+const SPIKES_FRAG = FRAG_COMMON + `
+void main(){
+  vec2 p = vUv - 0.5;
+  if (uAspect >= 1.0) p.x *= uAspect; else p.y /= uAspect;
+  vec2 baseUv = p + 0.5;
+  vec2 fuv = baseUv;
+  float t = uTime;
+
+  /* cursor drag (shared with liquid) */
+  vec2 toP = baseUv - uPointer;
+  float infl = exp(-dot(toP, toP) / max(uPointerR*uPointerR, 1e-5)) * uPointerStr;
+  fuv -= toP * infl;
+
+  float a = texture(uField, fuv).a;
+  vec2 inb = step(vec2(0.0), fuv) * step(fuv, vec2(1.0));
+  a *= inb.x * inb.y;
+
+  for (int i = 0; i < 8; i++){
+    vec2 bd = baseUv - uBlobs[i].xy;
+    float br = uBlobs[i].w;
+    a += uBlobs[i].z * exp(-dot(bd, bd) / max(br*br, 1e-5));
+  }
+  a = min(a, 1.0);
+
+  /* sharp ridged spike field, animated, with a touch of jitter */
+  float freq = 10.0 + 30.0*uFlow;
+  vec2 jit = vec2(snoise(vec3(baseUv*3.0, t)), snoise(vec3(baseUv*3.0+5.2, t)));
+  vec2 suv = baseUv + jit * (uMotion*0.05);
+  float n = snoise(vec3(suv*freq, t*0.8));
+  float ridge = pow(clamp(1.0 - abs(n), 0.0, 1.0), 6.0);   // sharp peaks
+
+  /* concentrate growth in the edge band so spikes hug the silhouette */
+  float band = 4.0 * a * (1.0 - a);
+  float aSpiked = a + uDrip * 0.4 * ridge * band;
+
+  float aa = max(fwidth(aSpiked), 0.0025);
+  float s  = smoothstep(uThresh - aa, uThresh + aa, aSpiked);
+
+  vec3 ink = mix(vec3(0.055), vec3(0.985), uInvert);
+  vec3 bg  = mix(vec3(0.985), vec3(0.055), uInvert);
+  outC = vec4(mix(bg, ink, s), 1.0);
+}`;
+
 function compile(type, src){
   const sh = gl.createShader(type);
   gl.shaderSource(sh, src);
@@ -525,14 +601,20 @@ function program(fragSrc){
   return pr;
 }
 
-const finalProg = program(FINAL_FRAG);
 const U = (pr, n) => gl.getUniformLocation(pr, n);
-const uFin  = { field:U(finalProg,'uField'), cols:U(finalProg,'uCols'), time:U(finalProg,'uTime'),
-                aspect:U(finalProg,'uAspect'), thresh:U(finalProg,'uThresh'), motion:U(finalProg,'uMotion'),
-                drip:U(finalProg,'uDrip'), flow:U(finalProg,'uFlow'), invert:U(finalProg,'uInvert'),
-                pointer:U(finalProg,'uPointer'),
-                pointerStr:U(finalProg,'uPointerStr'), pointerR:U(finalProg,'uPointerR'),
-                blobs:U(finalProg,'uBlobs[0]') };
+function uniformsFor(pr){
+  return { field:U(pr,'uField'), cols:U(pr,'uCols'), time:U(pr,'uTime'),
+           aspect:U(pr,'uAspect'), thresh:U(pr,'uThresh'), motion:U(pr,'uMotion'),
+           drip:U(pr,'uDrip'), flow:U(pr,'uFlow'), invert:U(pr,'uInvert'),
+           pointer:U(pr,'uPointer'),
+           pointerStr:U(pr,'uPointerStr'), pointerR:U(pr,'uPointerR'),
+           blobs:U(pr,'uBlobs[0]') };
+}
+const PROGRAMS = {
+  liquid: (() => { const pr = program(FINAL_FRAG);  return { prog: pr, u: uniformsFor(pr) }; })(),
+  spikes: (() => { const pr = program(SPIKES_FRAG); return { prog: pr, u: uniformsFor(pr) }; })(),
+};
+let effect = 'liquid';
 
 /* fullscreen triangle */
 const vao = gl.createVertexArray();
@@ -850,9 +932,11 @@ function frame(now){
   }
 
   resize();
+  const active = PROGRAMS[effect];
+  const uFin = active.u;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, view.width, view.height);
-  gl.useProgram(finalProg);
+  gl.useProgram(active.prog);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, fieldTex);
   gl.uniform1i(uFin.field, 0);
@@ -895,6 +979,10 @@ for (const id of ['liquidity','weight','drip','pull','reach','motion','speed','f
     if (id === 'liquidity') fieldDirty = true;
   });
 }
+
+document.getElementById('effect').addEventListener('change', e => {
+  effect = e.target.value;
+});
 
 document.getElementById('invert').addEventListener('click', e => {
   invert = !invert;

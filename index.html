@@ -877,12 +877,22 @@ function toField(e){
   if (aspect >= 1) px *= aspect; else py /= aspect;
   return [px + 0.5, py + 0.5];
 }
+/* is a field-space point over the (blurred) silhouette? used to gate the
+   drip so tapping empty canvas does nothing — only the type/svg drips */
+function overShape(f){
+  const u = f[0], v = f[1];
+  if (u < 0 || u > 1 || v < 0 || v > 1) return false;
+  const sx = Math.min(SIM - 1, Math.max(0, Math.round(u * SIM)));
+  const sy = Math.min(SIM - 1, Math.max(0, Math.round((1 - v) * SIM)));
+  return fctx.getImageData(sx, sy, 1, 1).data[3] > 40;
+}
 view.addEventListener('pointermove', e => { ptrTarget = toField(e); ptrHoverTarget = 1; });
 view.addEventListener('pointerenter', () => { ptrHoverTarget = 1; });
 view.addEventListener('pointerleave', () => { ptrHoverTarget = 0; });
 view.addEventListener('pointerdown', e => {
   const f = toField(e);
   ptrTarget = f;
+  if (!overShape(f)) return;                 // only drip over the text / svg
   blobs.push({ x: f[0], y: f[1], t0: performance.now() / 1000 });
   if (blobs.length > MAXBLOBS) blobs.shift();
 });
@@ -1253,12 +1263,32 @@ ${EXPORT_FRAG_INTERACTIVE.replace(/`/g, '\\`')}\`;
     if (aspect >= 1) px *= aspect; else py /= aspect;
     return [px + 0.5, py + 0.5];
   }
+  // sample the baked field once loaded so taps only drip over the shape
+  let fieldSample = null;
+  const sampleImg = new Image();
+  sampleImg.onload = () => {
+    const sc = document.createElement('canvas');
+    sc.width = sampleImg.width; sc.height = sampleImg.height;
+    const sctx2 = sc.getContext('2d', { willReadFrequently: true });
+    sctx2.drawImage(sampleImg, 0, 0);
+    fieldSample = { ctx: sctx2, w: sc.width, h: sc.height };
+  };
+  sampleImg.src = FIELD_PNG;
+  function overShape(f){
+    if (!fieldSample) return false;
+    const u = f[0], v = f[1];
+    if (u < 0 || u > 1 || v < 0 || v > 1) return false;
+    const sx = Math.min(fieldSample.w - 1, Math.max(0, Math.round(u * fieldSample.w)));
+    const sy = Math.min(fieldSample.h - 1, Math.max(0, Math.round((1 - v) * fieldSample.h)));
+    return fieldSample.ctx.getImageData(sx, sy, 1, 1).data[3] > 40;
+  }
   canvas.addEventListener('pointermove', e => { ptrTarget = toField(e); ptrHoverTarget = 1; });
   canvas.addEventListener('pointerenter', () => { ptrHoverTarget = 1; });
   canvas.addEventListener('pointerleave', () => { ptrHoverTarget = 0; });
   canvas.addEventListener('pointerdown', e => {
     const f = toField(e);
     ptrTarget = f;
+    if (!overShape(f)) return;               // only drip over the text / svg
     blobs.push({ x: f[0], y: f[1], t0: performance.now() / 1000 });
     if (blobs.length > MAXBLOBS) blobs.shift();
   });

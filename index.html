@@ -400,7 +400,8 @@ if (reducedMotion) params.speed = 0;
 /* ------------------------------------------------------------------ */
 /*  gl setup                                                           */
 /* ------------------------------------------------------------------ */
-const SIM = 1024;                       // internal field resolution (square)
+const SIM = 2048;                       // internal field resolution (square) — high for crisp edges
+const COLW = 512;                       // drip-gate column analysis width (cheap, res-independent)
 const view = document.getElementById('view');
 const gl = view.getContext('webgl2', { antialias:false, alpha:false });
 
@@ -639,7 +640,7 @@ const fieldTex = makeTex();
 
 const colTex = gl.createTexture();          // 1-row lookup: bottom contour per column
 gl.bindTexture(gl.TEXTURE_2D, colTex);
-gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SIM, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, COLW, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -656,6 +657,9 @@ const field = document.createElement('canvas');   // blurred field
 field.width = field.height = SIM;
 const fctx = field.getContext('2d');
 const filterSupported = typeof fctx.filter === 'string';
+const colCanvas = document.createElement('canvas'); // downscaled copy for column analysis
+colCanvas.width = colCanvas.height = COLW;
+const cctx = colCanvas.getContext('2d', { willReadFrequently: true });
 
 let currentArt = { type:'text' };
 let fieldDirty = true;
@@ -794,47 +798,50 @@ seedLetters('liquid');
    the lowest ink in a column, and only where that low point sits near
    the overall baseline of the composition */
 function computeColumns(){
-  const px = sctx.getImageData(0, 0, SIM, SIM).data;
-  const bottom = new Float32Array(SIM).fill(-1);
-  let gBottom = -1, gTop = SIM;
-  for (let x = 0; x < SIM; x++){
-    for (let y = SIM - 1; y >= 0; y--){
-      if (px[(y*SIM + x)*4 + 3] > 16){ bottom[x] = y; break; }
+  // analyse a downscaled copy so cost is fixed regardless of SIM
+  cctx.clearRect(0, 0, COLW, COLW);
+  cctx.drawImage(shape, 0, 0, SIM, SIM, 0, 0, COLW, COLW);
+  const px = cctx.getImageData(0, 0, COLW, COLW).data;
+  const bottom = new Float32Array(COLW).fill(-1);
+  let gBottom = -1, gTop = COLW;
+  for (let x = 0; x < COLW; x++){
+    for (let y = COLW - 1; y >= 0; y--){
+      if (px[(y*COLW + x)*4 + 3] > 16){ bottom[x] = y; break; }
     }
     if (bottom[x] >= 0){
       if (bottom[x] > gBottom) gBottom = bottom[x];
-      for (let y = 0; y < SIM; y++){
-        if (px[(y*SIM + x)*4 + 3] > 16){ if (y < gTop) gTop = y; break; }
+      for (let y = 0; y < COLW; y++){
+        if (px[(y*COLW + x)*4 + 3] > 16){ if (y < gTop) gTop = y; break; }
       }
     }
   }
   const artH = Math.max(gBottom - gTop, 1);
   const sstep = (a, b, v) => { const t = Math.min(Math.max((v-a)/(b-a), 0), 1); return t*t*(3-2*t); };
-  const allow = new Float32Array(SIM);
-  for (let x = 0; x < SIM; x++){
+  const allow = new Float32Array(COLW);
+  for (let x = 0; x < COLW; x++){
     allow[x] = bottom[x] < 0 ? 0 : 1 - sstep(0.10*artH, 0.25*artH, gBottom - bottom[x]);
-    if (bottom[x] < 0) bottom[x] = gBottom >= 0 ? gBottom : SIM - 1;
+    if (bottom[x] < 0) bottom[x] = gBottom >= 0 ? gBottom : COLW - 1;
   }
   // small box blur along x so gate edges don't snap column to column
-  const R = 6, out = new Uint8Array(SIM*4);
-  for (let x = 0; x < SIM; x++){
+  const R = 3, out = new Uint8Array(COLW*4);
+  for (let x = 0; x < COLW; x++){
     let bSum = 0, aSum = 0, n = 0;
     for (let k = -R; k <= R; k++){
-      const j = Math.min(Math.max(x+k, 0), SIM-1);
+      const j = Math.min(Math.max(x+k, 0), COLW-1);
       bSum += bottom[j]; aSum += allow[j]; n++;
     }
-    const yEdgeUv = 1 - (bSum/n + 0.5)/SIM;         // field uv, y up
+    const yEdgeUv = 1 - (bSum/n + 0.5)/COLW;         // field uv, y up
     out[x*4]   = Math.round(yEdgeUv * 255);
     out[x*4+1] = Math.round((aSum/n) * 255);
     out[x*4+3] = 255;
   }
   colBytes = out;
   gl.bindTexture(gl.TEXTURE_2D, colTex);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SIM, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, COLW, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
 }
 
 function rebuildField(){
-  const sigma = 1.5 + params.liquidity * 30;      // px at SIM res
+  const sigma = (SIM / 1024) * (1.5 + params.liquidity * 30);   // px, scaled to SIM
   fctx.clearRect(0, 0, SIM, SIM);
   if (filterSupported){
     fctx.filter = `blur(${sigma}px)`;
@@ -1133,9 +1140,9 @@ function bakeColsPng(){
   // losslessly — alpha is uniformly 255 so PNG premultiplication can't
   // distort the channel values
   const c = document.createElement('canvas');
-  c.width = SIM; c.height = 1;
+  c.width = COLW; c.height = 1;
   const cx = c.getContext('2d');
-  const imgData = cx.createImageData(SIM, 1);
+  const imgData = cx.createImageData(COLW, 1);
   imgData.data.set(colBytes);
   cx.putImageData(imgData, 0, 0);
   return c.toDataURL('image/png');

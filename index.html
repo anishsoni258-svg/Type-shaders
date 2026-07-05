@@ -322,7 +322,7 @@
         <span class="eyebrow">EFFECT</span>
         <select id="effect" aria-label="Effect">
           <option value="liquid">Liquid ⌄</option>
-          <option value="spikes">Spikes ⌄</option>
+          <option value="spikes">Papercut ⌄</option>
         </select>
       </div>
       <input type="text" id="word" value="liquid" maxlength="24" autocomplete="off" spellcheck="false" aria-label="Test word — type to retitle">
@@ -536,23 +536,54 @@ void main(){
 }`;
 
 /* ------------------------------------------------------------------ */
-/*  SPIKES: sharp ridged protrusions grow from the edge band — the     */
-/*  opposite gesture to liquid rounding. same field + cursor + blobs.  */
-/*  fader mapping (first pass): DRP = spike length, FLW = spike count,  */
-/*  MOT = jitter, WGT = mass, SPD = animation, LIQ = base softness.     */
+/*  PAPERCUT: uneven scissor-cut facets, animated like stop motion.    */
+/*  the CPU steps uTime/pointer/blobs on a shared low-fps tick (15 Hz  */
+/*  clock scaled by SPD), so every pose HOLDS then snaps. edges come   */
+/*  from piecewise-constant cell displacement: within a cell the       */
+/*  sample offset is constant, and the jump at cell borders slices     */
+/*  the contour into straight notched segments — cut paper, not goo.  */
+/*  faders: DRP = cut depth, FLW = facet size, MOT = registration      */
+/*  wobble (paper nudged between frames), SPD = stop-motion tempo,     */
+/*  WGT = mass, LIQ = corner rounding (keep low for razor cuts).       */
 /* ------------------------------------------------------------------ */
 const SPIKES_FRAG = FRAG_COMMON + `
+vec2 hash22(vec2 q){
+  q = vec2(dot(q, vec2(127.1, 311.7)), dot(q, vec2(269.5, 183.3)));
+  return fract(sin(q) * 43758.5453);
+}
+
 void main(){
   vec2 p = vUv - 0.5;
   if (uAspect >= 1.0) p.x *= uAspect; else p.y /= uAspect;
   vec2 baseUv = p + 0.5;
-  vec2 fuv = baseUv;
-  float t = uTime;
 
-  /* cursor drag (shared with liquid) */
+  /* uTime arrives pre-quantized to the stop-motion tick */
+  float frameI = floor(uTime * 15.0 + 0.5);
+
+  /* registration wobble: the whole sheet lands slightly off each frame */
+  vec2 nudge = (hash22(vec2(frameI, 7.31)) - 0.5) * (uMotion * 0.014);
+  vec2 fuv = baseUv + nudge;
+
+  /* cursor drag (stepped on the same tick by the CPU) */
   vec2 toP = baseUv - uPointer;
   float infl = exp(-dot(toP, toP) / max(uPointerR*uPointerR, 1e-5)) * uPointerStr;
   fuv -= toP * infl;
+
+  /* scissor facets: two cell scales — big cuts plus small chips.
+     each cell re-rolls its offset every frame, so the silhouette is
+     re-cut pose by pose. displacement is weighted by proximity to the
+     contour so the letter mass stays one solid paper piece and only
+     the outline gets notched — cut edges, not glitch slabs. */
+  float a0 = texture(uField, fuv).a;
+  float edgeW = 1.0 - smoothstep(0.16, 0.42, abs(a0 - uThresh));
+
+  float cells1 = 6.0 + 14.0*uFlow;
+  vec2 id1 = floor((baseUv + nudge) * cells1);
+  vec2 disp1 = (hash22(id1 + frameI*0.37) - 0.5) * (uDrip * 0.045);
+  float cells2 = cells1 * 2.7;
+  vec2 id2 = floor((baseUv + nudge) * cells2);
+  vec2 disp2 = (hash22(id2 + 19.7 + frameI*0.11) - 0.5) * (uDrip * 0.014);
+  fuv += (disp1 + disp2) * edgeW;
 
   float a = texture(uField, fuv).a;
   vec2 inb = step(vec2(0.0), fuv) * step(fuv, vec2(1.0));
@@ -565,19 +596,8 @@ void main(){
   }
   a = min(a, 1.0);
 
-  /* sharp ridged spike field, animated, with a touch of jitter */
-  float freq = 10.0 + 30.0*uFlow;
-  vec2 jit = vec2(snoise(vec3(baseUv*3.0, t)), snoise(vec3(baseUv*3.0+5.2, t)));
-  vec2 suv = baseUv + jit * (uMotion*0.05);
-  float n = snoise(vec3(suv*freq, t*0.8));
-  float ridge = pow(clamp(1.0 - abs(n), 0.0, 1.0), 6.0);   // sharp peaks
-
-  /* concentrate growth in the edge band so spikes hug the silhouette */
-  float band = 4.0 * a * (1.0 - a);
-  float aSpiked = a + uDrip * 0.4 * ridge * band;
-
-  float aa = max(fwidth(aSpiked), 0.0025);
-  float s  = smoothstep(uThresh - aa, uThresh + aa, aSpiked);
+  float aa = max(fwidth(a), 0.0025);
+  float s  = smoothstep(uThresh - aa, uThresh + aa, a);
 
   vec3 ink = mix(vec3(0.055), vec3(0.985), uInvert);
   vec3 bg  = mix(vec3(0.985), vec3(0.055), uInvert);
@@ -908,6 +928,10 @@ view.addEventListener('pointerdown', e => {
 /*  render loop                                                        */
 /* ------------------------------------------------------------------ */
 let tAccum = 0, last = performance.now();
+let stopTick = -1;                          // papercut stop-motion pose index
+const ptrHold = [0.5, 0.5];                 // pointer frozen at the last tick
+let hoverHold = 0;
+const blobHold = new Float32Array(MAXBLOBS * 4);
 
 function resize(){
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -949,6 +973,23 @@ function frame(now){
   }
 
   resize();
+
+  /* papercut runs stop-motion: hold everything (clock, cursor, blob
+     melt) on a shared low-fps tick and snap between poses, like paper
+     re-photographed frame by frame. 15 here must match the shader. */
+  let tU = tAccum, ptrU = ptr, hoverU = ptrHover, blobU = blobBuf;
+  if (effect === 'spikes'){
+    const tick = Math.floor(tAccum * 15);
+    if (tick !== stopTick){
+      stopTick = tick;
+      ptrHold[0] = ptr[0]; ptrHold[1] = ptr[1];
+      hoverHold = ptrHover;
+      blobHold.set(blobBuf);
+    }
+    tU = tick / 15;
+    ptrU = ptrHold; hoverU = hoverHold; blobU = blobHold;
+  }
+
   const active = PROGRAMS[effect];
   const uFin = active.u;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -960,17 +1001,17 @@ function frame(now){
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, colTex);
   gl.uniform1i(uFin.cols, 1);
-  gl.uniform1f(uFin.time, tAccum);
+  gl.uniform1f(uFin.time, tU);
   gl.uniform1f(uFin.aspect, view.width / Math.max(view.height, 1));
   gl.uniform1f(uFin.thresh, Math.min(0.9, Math.max(0.1, 0.5 - params.weight*0.28)));
   gl.uniform1f(uFin.motion, params.motion);
   gl.uniform1f(uFin.drip, params.drip);
   gl.uniform1f(uFin.flow, params.flow);
   gl.uniform1f(uFin.invert, invert ? 1 : 0);
-  gl.uniform2f(uFin.pointer, ptr[0], ptr[1]);
-  gl.uniform1f(uFin.pointerStr, params.pull * ptrHover * 0.35);
+  gl.uniform2f(uFin.pointer, ptrU[0], ptrU[1]);
+  gl.uniform1f(uFin.pointerStr, params.pull * hoverU * 0.35);
   gl.uniform1f(uFin.pointerR, 0.10 + params.reach * 0.40);
-  gl.uniform4fv(uFin.blobs, blobBuf);
+  gl.uniform4fv(uFin.blobs, blobU);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);

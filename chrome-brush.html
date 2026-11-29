@@ -11,12 +11,18 @@
 html,body{height:100%;background:var(--bg);color:var(--ink);font:13px/1.3 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 #gl{cursor:crosshair}
+#gl.moving{cursor:move}
+.drop{position:fixed;inset:0;border:2px dashed rgba(255,255,255,.35);border-radius:18px;margin:10px;display:grid;place-items:center;color:var(--ink);font-size:14px;letter-spacing:.06em;text-transform:uppercase;background:rgba(10,10,11,.55);pointer-events:none}
+.btnrow{display:flex;flex-wrap:wrap;gap:4px}
+.btnrow button{padding:6px 9px;font-size:12px;border:1px solid var(--line)}
+.note{font-size:11px;color:#6d6d75;line-height:1.4}
 #guide{pointer-events:none}
 .glass{background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .bar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;padding:6px}
 button{all:unset;cursor:pointer;padding:7px 11px;border-radius:9px;color:var(--dim);transition:.15s}
 button:hover{color:var(--ink);background:rgba(255,255,255,.05)}
 button:focus-visible{outline:1px solid #aaa}
+button:disabled{opacity:.35;cursor:default;background:none}
 button.on{color:#111;background:linear-gradient(180deg,#fafafa,#9a9aa2)}
 .sep{width:1px;height:20px;background:var(--line);margin:0 4px}
 .panel{position:fixed;top:16px;right:16px;width:272px;max-height:calc(100% - 100px);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
@@ -40,7 +46,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
 <body>
 <canvas id="gl"></canvas>
 <canvas id="guide"></canvas>
-<div class="hint" id="hint">Draw anywhere · 1–4 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
+<div class="hint" id="hint">Draw anywhere · drop an image to trace · M move · 1–4 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
 
 <div class="panel glass" id="panel">
   <div class="group">
@@ -66,6 +72,30 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
     <div class="row"><div class="top"><span>Merge</span><span id="v-merge"></span></div><input id="merge" type="range" min="0" max="100" value="45"><div class="ends"><span>Hard cross</span><span>Liquid blob</span></div></div>
     <div class="row"><div class="top"><span>Wear</span><span id="v-wear"></span></div><input id="wear" type="range" min="0" max="100" value="35"><div class="ends"><span>Mirror</span><span>Beaten up</span></div></div>
   </div>
+  <div class="group">
+    <h3>Symmetry</h3>
+    <div class="chips" id="syms">
+      <button data-s="off" class="on">Off</button>
+      <button data-s="x">Left / Right</button>
+      <button data-s="y">Top / Bottom</button>
+      <button data-s="xy">Four-way</button>
+      <button data-s="mandala">Mandala</button>
+    </div>
+    <div class="row" id="segRow" hidden><div class="top"><span>Segments</span><span id="v-segs"></span></div><input id="segs" type="range" min="3" max="16" value="8"></div>
+    <div class="btnrow" id="kaleRow" hidden><button id="kale">Mirror within segments</button></div>
+    <p class="note">Applies to new strokes. Turn on Move to drag the centre point.</p>
+  </div>
+  <div class="group">
+    <h3>Reference image</h3>
+    <div class="btnrow">
+      <button id="pick">Add image</button>
+      <button id="lock" disabled>Lock</button>
+      <button id="remove" disabled>Remove</button>
+    </div>
+    <input id="file" type="file" accept="image/*" hidden>
+    <div class="row"><div class="top"><span>Opacity</span><span id="v-refop"></span></div><input id="refop" type="range" min="0" max="100" value="35"></div>
+    <p class="note">Drop an image anywhere on the canvas. Turn on Move to drag it, scroll or pinch to resize. It never appears in saved PNGs.</p>
+  </div>
 </div>
 
 <div class="bar glass">
@@ -74,6 +104,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
   <button data-m="2">Holo</button>
   <button data-m="3">Liquid</button>
   <span class="sep"></span>
+  <button id="move" title="Move image or symmetry centre (M)">Move</button>
   <button id="toggle" class="on">Settings</button>
   <button id="undo">Undo</button>
   <button id="clear">Clear</button>
@@ -158,6 +189,7 @@ varying vec2 uv;
 uniform sampler2D m, s, t;
 uniform vec2 res, mouse;
 uniform float time, mode, scale, dpr, k, wear;
+uniform sampler2D ref; uniform vec4 refBox; uniform float refOp;   // refBox: x,y,w,h in css px (top-left origin)
 ${SMAX}
 float H(vec2 q){ return smax(texture2D(m,q).r, max(texture2D(s,q).r, texture2D(t,q).r), k); }
 vec3 hue(float x){ return .5+.5*cos(6.2832*(x+vec3(0.,.33,.67))); }
@@ -212,6 +244,14 @@ void main(){
     bgc*=1.-.6*smoothstep(0.,1.5,sh);
     float g=fract(sin(dot(gl_FragCoord.xy+fract(time)*91.,vec2(12.9898,78.233)))*43758.5453);
     bgc+=(g-.5)*.014;
+    if (refOp>0.){
+      vec2 cp=vec2(gl_FragCoord.x, res.y-gl_FragCoord.y)/dpr;
+      vec2 l=(cp-refBox.xy)/refBox.zw;
+      if (l.x>=0.&&l.y>=0.&&l.x<=1.&&l.y<=1.){
+        vec4 im=texture2D(ref,l);
+        bgc=mix(bgc, im.rgb, im.a*refOp*(1.-.6*smoothstep(0.,1.5,sh)));
+      }
+    }
   }
   if (hpx < -1.) { gl_FragColor=vec4(bgc,1.); return; }
 
@@ -364,7 +404,33 @@ function commit(){            // main = smoothmax(main, live stroke)
   [mainA,mainB] = [mainB,mainA];
   fill(layS); fill(layT);
 }
-function strokeAll(st){ const o=[], P=st.pts; segs(st,0,Math.max(1,P.length-1),P[P.length-1].s,o); return o; }
+// Symmetry: every capsule of a stroke is copied through the stroke's own transforms.
+function symXforms(sym){
+  const cx=sym.cx*DPR, cy=sym.cy*DPR, f=[];
+  const id=(x,y)=>[x,y], fx=(x,y)=>[2*cx-x,y], fy=(x,y)=>[x,2*cy-y], fxy=(x,y)=>[2*cx-x,2*cy-y];
+  if (sym.mode==='x') return [id,fx];
+  if (sym.mode==='y') return [id,fy];
+  if (sym.mode==='xy') return [id,fx,fy,fxy];
+  if (sym.mode==='mandala'){
+    for (let i=0;i<sym.n;i++){
+      const a=2*Math.PI*i/sym.n, c=Math.cos(a), s=Math.sin(a);
+      f.push((x,y)=>{ x-=cx; y-=cy; return [cx+x*c-y*s, cy+x*s+y*c]; });
+      if (sym.mirror) f.push((x,y)=>{ x-=cx; y=cy-y; return [cx+x*c-y*s, cy+x*s+y*c]; });
+    }
+    return f;
+  }
+  return [id];
+}
+function symmetrize(st, list){
+  if (!st.sym || st.sym.mode==='off' || !list.length) return list;
+  const fs=symXforms(st.sym), out=[];
+  for (const t of fs) for (let i=0;i<list.length;i+=6){
+    const a=t(list[i],list[i+1]), b=t(list[i+3],list[i+4]);
+    out.push(a[0],a[1],list[i+2],b[0],b[1],list[i+5]);
+  }
+  return out;
+}
+function strokeAll(st){ const o=[], P=st.pts; segs(st,0,Math.max(1,P.length-1),P[P.length-1].s,o); return symmetrize(st,o); }
 function rebuild(){            // redraw every stroke: used by undo, clear, resize and metal sliders
   fill(mainA); fill(layS); fill(layT);
   for (const st of history){ drawSegs(layS, strokeAll(st)); commit(); }
@@ -398,27 +464,29 @@ function addPoint(ev){
   // freeze the part of the stroke the end-taper can no longer reach
   const total = P[P.length-1].s, out = [];
   while (frozen+2 < P.length && P[frozen+1].s < total - cur.tout){ segs(cur, frozen, frozen+1, total, out); frozen++; }
-  drawSegs(layS, out);
+  drawSegs(layS, symmetrize(cur,out));
   tailDirty = true;
 }
 cv.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
   cv.setPointerCapture(e.pointerId);
   hint.style.opacity = 0;
+  if (moveMode){ moveDown(e); return; }
   brush = {x:e.clientX, y:e.clientY}; cursor = {...brush};
   wf = S.preset==='pen' ? presetFactor(e,1,0,16) : 1; lastT = e.timeStamp || performance.now();
   cur = {pts:[{x:brush.x, y:brush.y, s:0, w:S.size*wf}], tin:S.tin, tout:S.tout};
   frozen = 0; tailDirty = true;
 });
 cv.addEventListener('pointermove', e => {
+  if (moveMode){ moveMove(e); return; }
   if (!cur) return;
   for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) addPoint(ev);
   if (!e.getCoalescedEvents || !e.getCoalescedEvents().length) addPoint(e);
 });
-function finish(){
+function finish(e){
+  if (e && pointers.has(e.pointerId)){ pointers.delete(e.pointerId); drag=null; pinch=null; }
   if (!cur) return;
   drawTail(); commit(); history.push(cur); cur = null; brush = null;
-  gx.clearRect(0,0,W,H);
 }
 cv.addEventListener('pointerup', finish); cv.addEventListener('pointercancel', finish);
 
@@ -426,10 +494,11 @@ function drawTail(){
   fill(layT);
   const P = cur.pts, out = [];
   segs(cur, frozen, Math.max(frozen+1, P.length-1), P[P.length-1].s, out);
-  drawSegs(layT, out); tailDirty = false;
+  drawSegs(layT, symmetrize(cur,out)); tailDirty = false;
 }
 function drawGuide(){
   gx.clearRect(0,0,W,H);
+  drawSymGuide();
   if (!cur || S.smooth === 0) return;
   gx.strokeStyle = 'rgba(255,255,255,.35)'; gx.lineWidth = DPR; gx.setLineDash([4*DPR,4*DPR]);
   gx.beginPath(); gx.moveTo(brush.x*DPR,brush.y*DPR); gx.lineTo(cursor.x*DPR,cursor.y*DPR); gx.stroke();
@@ -439,10 +508,10 @@ function drawGuide(){
 /* ================= render loop ================= */
 let mx=.5, my=.5, tmx=.5, tmy=.5;
 addEventListener('pointermove', e => { tmx = e.clientX/innerWidth; tmy = 1-e.clientY/innerHeight; });
-function frame(t){
+function render(t){
   if (needRebuild) rebuild();
   if (cur && tailDirty) drawTail();
-  if (cur) drawGuide();
+  drawGuide();
   mx += (tmx-mx)*.06; my += (tmy-my)*.06;
   gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H); gl.disable(gl.BLEND);
   gl.useProgram(showP); bindLayers(showP);
@@ -451,9 +520,13 @@ function frame(t){
   gl.uniform1f(u('time'),t/1000); gl.uniform1f(u('mode'),S.mode);
   gl.uniform1f(u('scale'),REF*DPR); gl.uniform1f(u('dpr'),DPR);
   gl.uniform1f(u('k'),kNorm()); gl.uniform1f(u('wear'),S.wear/100);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, refTex); gl.uniform1i(u('ref'),3);
+  gl.uniform4f(u('refBox'), ref.x, ref.y, ref.w*ref.s, ref.h*ref.s);
+  gl.uniform1f(u('refOp'), ref.img && !hideRef ? S.refop/100 : 0);
   drawFull();
-  requestAnimationFrame(frame);
 }
+let lastFrameT = 0, hideRef = false;
+function frame(t){ lastFrameT = t; render(t); requestAnimationFrame(frame); }
 
 /* ================= UI ================= */
 const $ = id => document.getElementById(id);
@@ -474,7 +547,10 @@ modeBtns.forEach(b => b.onclick = () => setMode(+b.dataset.m));
 $('toggle').onclick = () => { const p=$('panel'); p.hidden=!p.hidden; $('toggle').classList.toggle('on', !p.hidden); };
 function undo(){ if (history.length){ history.pop(); needRebuild = true; } }
 function clear(){ history.length = 0; needRebuild = true; }
-function save(){ const a=document.createElement('a'); a.download='chrome-brush.png'; a.href=cv.toDataURL('image/png'); a.click(); }
+function save(){
+  hideRef = true; render(lastFrameT); const url = cv.toDataURL('image/png'); hideRef = false; render(lastFrameT);
+  const a=document.createElement('a'); a.download='chrome-brush.png'; a.href=url; a.click();
+}
 $('undo').onclick = undo; $('clear').onclick = clear;
 const saveBtn = $('save'); if (saveBtn) saveBtn.onclick = save;
 addEventListener('keydown', e => {
@@ -482,10 +558,114 @@ addEventListener('keydown', e => {
   if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){ e.preventDefault(); undo(); }
   else if (e.key>='1'&&e.key<='4') setMode(+e.key-1);
   else if (e.key==='c') clear();
+  else if (e.key==='m') setMove(!moveMode);
   else if (e.key==='s' && saveBtn) save();
   else if (e.key==='[') { S.size=Math.max(6,S.size-4); sync(); }
   else if (e.key===']') { S.size=Math.min(80,S.size+4); sync(); }
 });
+/* ---------- symmetry UI ---------- */
+S.sym = {mode:'off', n:8, mirror:false, cx:null, cy:null};
+const symCenter = () => ({x: S.sym.cx ?? innerWidth/2, y: S.sym.cy ?? innerHeight/2});
+const symBtns = [...document.querySelectorAll('[data-s]')];
+symBtns.forEach(b => b.onclick = () => {
+  S.sym.mode = b.dataset.s; symBtns.forEach(x => x.classList.toggle('on', x===b));
+  $('segRow').hidden = $('kaleRow').hidden = S.sym.mode !== 'mandala';
+});
+$('segs').oninput = e => { S.sym.n = +e.target.value; $('v-segs').textContent = S.sym.n; };
+$('v-segs').textContent = S.sym.n;
+$('kale').onclick = () => { S.sym.mirror = !S.sym.mirror; $('kale').classList.toggle('on', S.sym.mirror); };
+// snapshot symmetry into each stroke, so changing it later only affects new strokes
+cv.addEventListener('pointerdown', () => { if (cur && !cur.sym){ const c=symCenter(); cur.sym = {...S.sym, cx:c.x, cy:c.y}; } });
+function drawSymGuide(){
+  if (S.sym.mode === 'off') return;
+  const c = symCenter(), cx=c.x*DPR, cy=c.y*DPR, R = Math.hypot(W,H);
+  gx.save(); gx.strokeStyle='rgba(255,255,255,.12)'; gx.lineWidth=DPR; gx.setLineDash([6*DPR,6*DPR]);
+  gx.beginPath();
+  const line = a => { gx.moveTo(cx,cy); gx.lineTo(cx+Math.cos(a)*R, cy+Math.sin(a)*R); };
+  if (S.sym.mode==='x'||S.sym.mode==='xy'){ line(-Math.PI/2); line(Math.PI/2); }
+  if (S.sym.mode==='y'||S.sym.mode==='xy'){ line(0); line(Math.PI); }
+  if (S.sym.mode==='mandala') for (let i=0;i<S.sym.n;i++) line(-Math.PI/2 + 2*Math.PI*i/S.sym.n);
+  gx.stroke(); gx.setLineDash([]);
+  gx.fillStyle = moveMode ? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.35)';
+  gx.beginPath(); gx.arc(cx,cy,(moveMode?6:3)*DPR,0,7); gx.fill();
+  gx.restore();
+}
+
+/* ---------- reference image ---------- */
+const ref = {img:null, x:0, y:0, w:1, h:1, s:1, locked:false};
+const refTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, refTex);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
+for (const [a,b] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,a,b);
+S.refop = 35;
+$('refop').oninput = e => { S.refop = +e.target.value; $('v-refop').textContent = S.refop+'%'; };
+$('v-refop').textContent = S.refop+'%';
+function loadImage(file){
+  if (!file || !file.type.startsWith('image/')) return;
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => {
+    // downscale huge photos so the texture stays within GPU limits
+    const max = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 4096), k = Math.min(1, max/Math.max(img.width,img.height));
+    const c = document.createElement('canvas'); c.width = Math.round(img.width*k); c.height = Math.round(img.height*k);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    gl.bindTexture(gl.TEXTURE_2D, refTex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);
+    ref.img = c; ref.w = c.width; ref.h = c.height;
+    ref.s = Math.min(innerWidth*.7/ref.w, innerHeight*.7/ref.h);
+    ref.x = (innerWidth - ref.w*ref.s)/2; ref.y = (innerHeight - ref.h*ref.s)/2;
+    ref.locked = false; refButtons(); URL.revokeObjectURL(url);
+    hint.style.opacity = 0;
+  };
+  img.src = url;
+}
+function refButtons(){
+  $('lock').disabled = $('remove').disabled = !ref.img;
+  $('lock').textContent = ref.locked ? 'Unlock' : 'Lock';
+  $('lock').classList.toggle('on', ref.locked);
+}
+$('pick').onclick = () => $('file').click();
+$('file').onchange = e => { loadImage(e.target.files[0]); e.target.value=''; };
+$('lock').onclick = () => { ref.locked = !ref.locked; refButtons(); };
+$('remove').onclick = () => { ref.img = null; refButtons(); };
+let dropEl = null;
+addEventListener('dragover', e => { e.preventDefault(); if (!dropEl){ document.body.insertAdjacentHTML('beforeend','<div class="drop" id="dropzone">Drop image to trace</div>'); dropEl=$('dropzone'); } });
+const dropOff = () => { if (dropEl){ dropEl.remove(); dropEl=null; } };
+addEventListener('dragleave', e => { if (!e.relatedTarget) dropOff(); });
+addEventListener('drop', e => { e.preventDefault(); dropOff(); loadImage(e.dataTransfer.files[0]); });
+
+/* ---------- move mode: drag image / symmetry centre, wheel or pinch to scale ---------- */
+let moveMode = false, drag = null, pinch = null;
+const pointers = new Map();
+function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); }
+$('move').onclick = () => setMove(!moveMode);
+function moveDown(e){
+  pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (pointers.size === 2 && ref.img && !ref.locked){
+    const [a,b] = [...pointers.values()];
+    pinch = {d:Math.hypot(a.x-b.x,a.y-b.y), s:ref.s, mx:(a.x+b.x)/2, my:(a.y+b.y)/2, x:ref.x, y:ref.y}; drag = null; return;
+  }
+  const c = symCenter();
+  if (S.sym.mode!=='off' && Math.hypot(e.clientX-c.x, e.clientY-c.y) < 24) drag = {what:'center'};
+  else if (ref.img && !ref.locked) drag = {what:'image', ox:e.clientX-ref.x, oy:e.clientY-ref.y};
+}
+function moveMove(e){
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (pinch && pointers.size === 2){
+    const [a,b] = [...pointers.values()], k = Math.hypot(a.x-b.x,a.y-b.y)/pinch.d;
+    ref.s = pinch.s*k; ref.x = pinch.mx-(pinch.mx-pinch.x)*k; ref.y = pinch.my-(pinch.my-pinch.y)*k; return;
+  }
+  if (!drag) return;
+  if (drag.what==='center'){ S.sym.cx = e.clientX; S.sym.cy = e.clientY; }
+  else { ref.x = e.clientX-drag.ox; ref.y = e.clientY-drag.oy; }
+}
+cv.addEventListener('wheel', e => {
+  if (!moveMode || !ref.img || ref.locked) return;
+  e.preventDefault();
+  const k = Math.exp(-e.deltaY*.0015);
+  ref.x = e.clientX-(e.clientX-ref.x)*k; ref.y = e.clientY-(e.clientY-ref.y)*k; ref.s *= k;
+}, {passive:false});
+
 addEventListener('resize', resize);
 sync(); resize(); requestAnimationFrame(frame);
 })();

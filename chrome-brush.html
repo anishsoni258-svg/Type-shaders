@@ -12,6 +12,7 @@ html,body{height:100%;background:var(--bg);color:var(--ink);font:13px/1.3 ui-san
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 #gl{cursor:crosshair}
 #gl.moving{cursor:move}
+#gl.editing{cursor:default}
 #gl.panning{cursor:grab}
 #gl.cropping{cursor:crosshair}
 .drop{position:fixed;inset:0;border:2px dashed rgba(255,255,255,.35);border-radius:18px;margin:10px;display:grid;place-items:center;color:var(--ink);font-size:14px;letter-spacing:.06em;text-transform:uppercase;background:rgba(10,10,11,.55);pointer-events:none}
@@ -48,7 +49,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
 <body>
 <canvas id="gl"></canvas>
 <canvas id="guide"></canvas>
-<div class="hint" id="hint">Draw anywhere · scroll to zoom · space-drag to pan · drop an image to trace · M move · 1–4 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
+<div class="hint" id="hint">Draw anywhere · scroll to zoom · space-drag to pan · drop an image to trace · M move · E edit anchors · 1–4 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
 
 <div class="panel glass" id="panel">
   <div class="group">
@@ -108,6 +109,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
   <button data-m="2">Holo</button>
   <button data-m="3">Liquid</button>
   <span class="sep"></span>
+  <button id="edit" title="Edit stroke anchor points (E)">Edit</button>
   <button id="move" title="Move image or symmetry centre (M)">Move</button>
   <span class="sep"></span>
   <button id="zout" title="Zoom out (-)">−</button>
@@ -447,7 +449,10 @@ function symmetrize(st, list){
   }
   return out;
 }
-function strokeAll(st){ const o=[], P=st.pts; segs(st,0,Math.max(1,P.length-1),P[P.length-1].s,o); return symmetrize(st,o); }
+function strokeAll(st){
+  const src = st.path ? {pts:pathPts(st), tin:st.tin, tout:st.tout} : st;
+  const o=[], P=src.pts; segs(src,0,Math.max(1,P.length-1),P[P.length-1].s,o); return symmetrize(st,o);
+}
 function rebuild(){            // redraw every stroke: used by undo, clear, resize and metal sliders
   fill(mainA); fill(layS); fill(layT);
   for (const st of history){ drawSegs(layS, strokeAll(st)); commit(); }
@@ -489,6 +494,7 @@ cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId);
   hint.style.opacity = 0;
   if (viewDown(e)) return;
+  if (editMode){ editDown(e); return; }
   if (moveMode || cropMode){ moveDown(e); return; }
   brush = toW(e.clientX, e.clientY); cursor = {...brush};
   wf = S.preset==='pen' ? presetFactor(e,1,0,16) : 1; lastT = e.timeStamp || performance.now();
@@ -497,6 +503,7 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointermove', e => {
   if (viewMove(e)) return;
+  if (editMode){ editMove(e); return; }
   if (moveMode || cropMode){ moveMove(e); return; }
   if (!cur) return;
   for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) addPoint(ev);
@@ -505,8 +512,9 @@ cv.addEventListener('pointermove', e => {
 function finish(e){
   if (e && pointers.has(e.pointerId)){ pointers.delete(e.pointerId); drag=null; pinch=null; }
   if (e && viewUp(e)) return;
+  if (edrag){ edrag = null; return; }
   if (!cur) return;
-  drawTail(); commit(); history.push(cur); cur = null; brush = null;
+  drawTail(); commit(); pushUndo(); history.push(cur); cur = null; brush = null;
 }
 cv.addEventListener('pointerup', finish); cv.addEventListener('pointercancel', finish);
 
@@ -520,6 +528,7 @@ function drawGuide(){
   gx.clearRect(0,0,W,H);
   drawSymGuide();
   drawCropGuide();
+  drawEditGuide();
   if (!cur || S.smooth === 0) return;
   gx.strokeStyle = 'rgba(255,255,255,.35)'; gx.lineWidth = DPR; gx.setLineDash([4*DPR,4*DPR]);
   const b = toS(brush.x,brush.y), c = toS(cursor.x,cursor.y);
@@ -571,8 +580,16 @@ const modeBtns = [...document.querySelectorAll('[data-m]')];
 function setMode(m){ S.mode=m; modeBtns.forEach(b=>b.classList.toggle('on', +b.dataset.m===m)); }
 modeBtns.forEach(b => b.onclick = () => setMode(+b.dataset.m));
 $('toggle').onclick = () => { const p=$('panel'); p.hidden=!p.hidden; $('toggle').classList.toggle('on', !p.hidden); };
-function undo(){ if (history.length){ history.pop(); needRebuild = true; } }
-function clear(){ history.length = 0; needRebuild = true; }
+// Undo keeps snapshots of the whole drawing, so strokes, edits and deletes all undo the same way.
+const undoStack = [];
+const snap = () => JSON.stringify(history, (k,v) => k==='_cache' ? undefined : v);
+function pushUndo(){ undoStack.push(snap()); if (undoStack.length > 60) undoStack.shift(); }
+function undo(){
+  if (!undoStack.length) return;
+  history.splice(0, history.length, ...JSON.parse(undoStack.pop()));
+  sel = null; needRebuild = true;
+}
+function clear(){ if (!history.length) return; pushUndo(); history.length = 0; sel = null; needRebuild = true; }
 function save(){
   hideRef = true; render(lastFrameT); const url = cv.toDataURL('image/png'); hideRef = false; render(lastFrameT);
   const a=document.createElement('a'); a.download='chrome-brush.png'; a.href=url; a.click();
@@ -585,6 +602,9 @@ addEventListener('keydown', e => {
   else if (e.key>='1'&&e.key<='4') setMode(+e.key-1);
   else if (e.key==='c') clear();
   else if (e.key==='m') setMove(!moveMode);
+  else if (e.key==='e') setEdit(!editMode);
+  else if (editMode && (e.key==='Delete' || e.key==='Backspace')) { e.preventDefault(); e.shiftKey ? deleteStroke() : deleteAnchor(); }
+  else if (editMode && e.key==='Escape') sel = null;
   else if (e.key==='=' || e.key==='+') zoomAt(V.z*1.25, innerWidth/2, innerHeight/2);
   else if (e.key==='-') zoomAt(V.z/1.25, innerWidth/2, innerHeight/2);
   else if (e.key==='0') { V.x = 0; V.y = 0; zoomAt(1, 0, 0); }
@@ -675,6 +695,7 @@ let cropMode = false;
 function setCrop(on){
   cropMode = on; $('crop').classList.toggle('on', on); cv.classList.toggle('cropping', on);
   if (on && moveMode) setMove(false);
+  if (on && editMode) setEdit(false);
 }
 $('crop').onclick = () => setCrop(!cropMode);
 $('uncrop').onclick = () => { ref.crop = [0,0,1,1]; };
@@ -703,7 +724,7 @@ addEventListener('drop', e => { e.preventDefault(); dropOff(); loadImage(e.dataT
 /* ---------- move mode: drag image / symmetry centre, wheel or pinch to scale ---------- */
 let moveMode = false, drag = null, pinch = null;
 const pointers = new Map();
-function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); if (on && cropMode) setCrop(false); }
+function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); if (on && cropMode) setCrop(false); if (on && editMode) setEdit(false); }
 $('move').onclick = () => setMove(!moveMode);
 function moveDown(e){
   pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
@@ -794,6 +815,163 @@ function viewUp(e){
   if (pan && pan.id === e.pointerId){ pan = null; return true; }
   if (vpinch){ if (touches.size < 2) vpinch = null; return true; }
   return false;
+}
+
+/* ---------- edit tool: pen-style anchors on finished strokes ----------
+   A stroke keeps its raw points until it is first selected. Then it gets a bezier path:
+   anchors {x,y,w} with in/out handles. Rendering samples that path back into dense points. */
+let editMode = false, sel = null, edrag = null;   // sel = {i: stroke index, a: anchor index or -1}
+function setEdit(on){
+  editMode = on; $('edit').classList.toggle('on', on); cv.classList.toggle('editing', on);
+  if (on){ if (moveMode) setMove(false); if (cropMode) setCrop(false); } else sel = null;
+}
+$('edit').onclick = () => setEdit(!editMode);
+
+// Ramer-Douglas-Peucker on (x, y, width): keeps corners and places where width changes
+function simplify(P, tol){
+  const keep = new Uint8Array(P.length); keep[0] = keep[P.length-1] = 1;
+  const st = [[0, P.length-1]];
+  while (st.length){
+    const [a,b] = st.pop(); let md = 0, mi = -1;
+    const ax=P[a].x, ay=P[a].y, aw=P[a].w*.5, dx=P[b].x-ax, dy=P[b].y-ay, dw=P[b].w*.5-aw, L=dx*dx+dy*dy+dw*dw||1;
+    for (let i=a+1;i<b;i++){
+      const t = Math.max(0, Math.min(1, ((P[i].x-ax)*dx+(P[i].y-ay)*dy+(P[i].w*.5-aw)*dw)/L));
+      const d = Math.hypot(P[i].x-ax-dx*t, P[i].y-ay-dy*t, P[i].w*.5-aw-dw*t);
+      if (d > md){ md = d; mi = i; }
+    }
+    if (md > tol){ keep[mi] = 1; st.push([a,mi],[mi,b]); }
+  }
+  return P.filter((_,i) => keep[i]);
+}
+function makePath(st){
+  const A = simplify(st.pts, 2.5).map(p => ({x:p.x, y:p.y, w:p.w}));
+  if (A.length === 1) A.push({x:A[0].x+.5, y:A[0].y, w:A[0].w});
+  // Catmull-Rom tangents -> bezier handles, so the path starts out smooth
+  for (let i=0;i<A.length;i++){
+    const p0 = A[Math.max(0,i-1)], p2 = A[Math.min(A.length-1,i+1)];
+    const tx = (p2.x-p0.x)/6, ty = (p2.y-p0.y)/6;
+    A[i].hi = {x:A[i].x-tx, y:A[i].y-ty}; A[i].ho = {x:A[i].x+tx, y:A[i].y+ty};
+  }
+  st.path = A; delete st._cache;
+}
+function bez(a,b,c,d,t){ const u=1-t; return u*u*u*a + 3*u*u*t*b + 3*u*t*t*c + t*t*t*d; }
+function pathPts(st){
+  if (st._cache) return st._cache;
+  const A = st.path, out = [];
+  let s = 0, lx = A[0].x, ly = A[0].y;
+  out.push({x:lx, y:ly, s:0, w:A[0].w});
+  for (let i=0;i<A.length-1;i++){
+    const p=A[i], q=A[i+1];
+    const est = Math.hypot(p.ho.x-p.x,p.ho.y-p.y)+Math.hypot(q.hi.x-p.ho.x,q.hi.y-p.ho.y)+Math.hypot(q.x-q.hi.x,q.y-q.hi.y);
+    const n = Math.max(2, Math.ceil(est/2));
+    for (let j=1;j<=n;j++){
+      const t=j/n, x=bez(p.x,p.ho.x,q.hi.x,q.x,t), y=bez(p.y,p.ho.y,q.hi.y,q.y,t);
+      s += Math.hypot(x-lx, y-ly); lx = x; ly = y;
+      out.push({x, y, s, w:p.w+(q.w-p.w)*t});
+    }
+  }
+  return st._cache = out;
+}
+function changed(st){ delete st._cache; needRebuild = true; }
+
+function hitStroke(w){
+  for (let i=history.length-1;i>=0;i--){
+    const st = history[i], P = st.path ? pathPts(st) : st.pts, pad = 6/V.z;
+    for (const p of P) if (Math.hypot(p.x-w.x, p.y-w.y) < p.w + pad) return i;
+  }
+  return -1;
+}
+function hitHandle(sx, sy){       // returns {a, h:'p'|'hi'|'ho'} in screen space
+  if (!sel) return null;
+  const A = history[sel.i].path, near = (o) => { const p = toS(o.x,o.y); return Math.hypot(p.x-sx,p.y-sy) < 9; };
+  if (sel.a >= 0){
+    const p = A[sel.a];
+    if (sel.a > 0 && near(p.hi)) return {a:sel.a, h:'hi'};
+    if (sel.a < A.length-1 && near(p.ho)) return {a:sel.a, h:'ho'};
+  }
+  for (let i=0;i<A.length;i++) if (near(A[i])) return {a:i, h:'p'};
+  return null;
+}
+function editDown(e){
+  const w = toW(e.clientX, e.clientY), h = hitHandle(e.clientX, e.clientY);
+  if (h){ sel.a = h.a; edrag = {...h, alt:e.altKey, saved:false}; return; }
+  const i = hitStroke(w);
+  if (i < 0){ sel = null; return; }
+  if (!history[i].path) makePath(history[i]);
+  sel = {i, a:-1};
+}
+function editMove(e){
+  if (!edrag || !sel) return;
+  const st = history[sel.i], p = st.path[edrag.a], w = toW(e.clientX, e.clientY);
+  if (!edrag.saved){ pushUndo(); edrag.saved = true; }   // only real drags create an undo step
+  if (edrag.h === 'p'){
+    const dx = w.x-p.x, dy = w.y-p.y;
+    p.x += dx; p.y += dy; p.hi.x += dx; p.hi.y += dy; p.ho.x += dx; p.ho.y += dy;
+  } else {
+    const me = p[edrag.h], other = p[edrag.h==='hi' ? 'ho' : 'hi'];
+    me.x = w.x; me.y = w.y;
+    if (!edrag.alt && !e.altKey){     // smooth anchor: opposite handle mirrors the direction, keeps its length
+      const L = Math.hypot(other.x-p.x, other.y-p.y), d = Math.hypot(me.x-p.x, me.y-p.y) || 1;
+      other.x = p.x-(me.x-p.x)/d*L; other.y = p.y-(me.y-p.y)/d*L;
+    }
+  }
+  changed(st);
+}
+function deleteAnchor(){
+  if (!sel || sel.a < 0) return;
+  const A = history[sel.i].path;
+  if (A.length <= 2) return deleteStroke();
+  pushUndo(); A.splice(sel.a, 1); sel.a = -1; changed(history[sel.i]);
+}
+function deleteStroke(){
+  if (!sel) return;
+  pushUndo(); history.splice(sel.i, 1); sel = null; needRebuild = true;
+}
+cv.addEventListener('dblclick', e => {
+  if (!editMode || !sel) return;
+  const st = history[sel.i], A = st.path, h = hitHandle(e.clientX, e.clientY);
+  if (h && h.h === 'p'){ sel.a = h.a; deleteAnchor(); return; }
+  // add an anchor: find the closest point on the path and split that bezier there (de Casteljau)
+  const w = toW(e.clientX, e.clientY);
+  let best = {d:1e9};
+  for (let i=0;i<A.length-1;i++){
+    const p=A[i], q=A[i+1];
+    for (let j=0;j<=60;j++){
+      const t=j/60, x=bez(p.x,p.ho.x,q.hi.x,q.x,t), y=bez(p.y,p.ho.y,q.hi.y,q.y,t), d=Math.hypot(x-w.x,y-w.y);
+      if (d < best.d) best = {d, i, t};
+    }
+  }
+  if (best.d > 14/V.z) return;
+  pushUndo();
+  const {i, t} = best, p = A[i], q = A[i+1], L = (a,b) => ({x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t});
+  const ab = L(p, p.ho), bc = L(p.ho, q.hi), cd = L(q.hi, q), abc = L(ab, bc), bcd = L(bc, cd), m = L(abc, bcd);
+  p.ho = ab; q.hi = cd;
+  A.splice(i+1, 0, {x:m.x, y:m.y, w:p.w+(q.w-p.w)*t, hi:abc, ho:bcd});
+  sel.a = i+1; changed(st);
+});
+function drawEditGuide(){
+  if (!editMode || !sel || !history[sel.i]) return;
+  const A = history[sel.i].path, D = DPR, S2 = (o) => { const p = toS(o.x,o.y); return [p.x*D, p.y*D]; };
+  gx.save();
+  gx.strokeStyle = 'rgba(120,190,255,.9)'; gx.lineWidth = 1.2*D;
+  gx.beginPath(); gx.moveTo(...S2(A[0]));
+  for (let i=0;i<A.length-1;i++) gx.bezierCurveTo(...S2(A[i].ho), ...S2(A[i+1].hi), ...S2(A[i+1]));
+  gx.stroke();
+  if (sel.a >= 0){
+    const p = A[sel.a], c = S2(p);
+    for (const [h, show] of [[p.hi, sel.a>0], [p.ho, sel.a<A.length-1]]){
+      if (!show) continue;
+      const q = S2(h);
+      gx.beginPath(); gx.moveTo(...c); gx.lineTo(...q); gx.stroke();
+      gx.fillStyle = '#fff'; gx.beginPath(); gx.arc(q[0], q[1], 4*D, 0, 7); gx.fill(); gx.stroke();
+    }
+  }
+  A.forEach((p, i) => {
+    const [x,y] = S2(p);
+    gx.fillStyle = i === sel.a ? 'rgb(120,190,255)' : '#111';
+    gx.fillRect(x-4*D, y-4*D, 8*D, 8*D); gx.strokeRect(x-4*D, y-4*D, 8*D, 8*D);
+  });
+  gx.restore();
 }
 
 addEventListener('resize', resize);

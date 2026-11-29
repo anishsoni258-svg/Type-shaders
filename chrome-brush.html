@@ -73,7 +73,8 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
     <h3>Metal</h3>
     <div class="row"><div class="top"><span>Profile</span><span id="v-prof"></span></div><input id="prof" type="range" min="0" max="100" value="60"><div class="ends"><span>Round</span><span>Ridge</span></div></div>
     <div class="row"><div class="top"><span>Merge</span><span id="v-merge"></span></div><input id="merge" type="range" min="0" max="100" value="45"><div class="ends"><span>Hard cross</span><span>Liquid blob</span></div></div>
-    <div class="row"><div class="top"><span>Wear</span><span id="v-wear"></span></div><input id="wear" type="range" min="0" max="100" value="35"><div class="ends"><span>Mirror</span><span>Beaten up</span></div></div>
+    <div class="row"><div class="top"><span>Finish</span><span id="v-finish"></span></div><input id="finish" type="range" min="0" max="100" value="40"><div class="ends"><span>Mirror</span><span>Satin</span></div></div>
+    <div class="row"><div class="top"><span>Wear</span><span id="v-wear"></span></div><input id="wear" type="range" min="0" max="100" value="45"><div class="ends"><span>New</span><span>Used</span></div></div>
   </div>
   <div class="group">
     <h3>Symmetry</h3>
@@ -199,7 +200,7 @@ precision highp float;
 varying vec2 uv;
 uniform sampler2D m, s, t;
 uniform vec2 res, mouse;
-uniform float time, mode, scale, dpr, k, wear;
+uniform float time, mode, scale, dpr, k, wear, finish;
 uniform sampler2D ref; uniform vec4 refBox; uniform float refOp; uniform vec4 refCrop; uniform float cropping;
 uniform vec3 view;   // zoom, pan x, pan y (css px)   // refBox: x,y,w,h in css px (top-left origin)
 ${SMAX}
@@ -209,35 +210,23 @@ float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
 
-// one family of straight scratches at a given angle, random length and strength
-float scratches(vec2 p, float ang, float sp, float seed){
-  float c=cos(ang), s=sin(ang); p=mat2(c,-s,s,c)*p;
-  p.y += (vn(vec2(p.x/50., seed))-.5)*2.;                 // slight wobble
-  float row=floor(p.y/sp);
-  float y0=row*sp + sp*(.15+.7*hash(vec2(row,seed)));
-  float line=1.-smoothstep(.2,1.,abs(p.y-y0));
-  float len=smoothstep(.58,.72, vn(vec2(p.x/(40.+140.*hash(vec2(seed,row))), row*1.7+seed)));
-  float keep=step(.4, hash(vec2(row*3.1,seed+5.)));
-  return line*len*keep*(.35+.65*hash(vec2(row,seed+2.)));
-}
+float fbm(vec2 p){ float v=0., a=.5; for(int i=0;i<4;i++){ v+=a*vn(p); p=p*2.03+17.1; a*=.5; } return v; }
 
-vec3 env(vec3 r){
-  float a=(mouse.x-.5)*1.4+time*.04, c=cos(a), s=sin(a);
+// Soft studio: smooth overhead-to-floor gradient (no hard horizon), a big key softbox and a fill.
+// rg = roughness: it widens every light, which is what makes satin metal look matte.
+vec3 env(vec3 r, float rg){
+  float a=(mouse.x-.5)*1.0+time*.03, c=cos(a), s=sin(a);
   r.xz=mat2(c,-s,s,c)*r.xz;
-  float y=r.y+.18+(mouse.y-.5)*.5;
-  vec3 sky=mix(vec3(1.05),vec3(.30,.37,.48),smoothstep(0.,.8,y));
-  vec3 gnd=mix(vec3(.02),vec3(.36,.33,.31),smoothstep(-.1,-.85,y));
-  vec3 col=mix(gnd,sky,smoothstep(-.02,.02,y));
-  // side walls fall off to dark, so sideways normals don't all read as flat sky
-  col*=mix(1.,.18,smoothstep(.25,.85,abs(r.x)));
-  col+=vec3(.08,.09,.11)*smoothstep(.9,.6,abs(r.x))*(1.-smoothstep(.2,.4,abs(r.x)));
-  float box=smoothstep(.10,.02,abs(r.x-.42))*smoothstep(.55,.35,abs(y-.4));
-  box+=.8*smoothstep(.06,0.,abs(r.x+.55))*smoothstep(.7,.3,abs(y-.15));
-  // vertical strip lights at the sides, catch light on vertical strokes
-  box+=.9*smoothstep(.035,0.,abs(r.x-.72))*smoothstep(.9,.5,abs(y));
-  box+=.6*smoothstep(.05,0.,abs(r.x+.8))*smoothstep(.9,.4,abs(y+.2));
-  box+=.5*smoothstep(.02,0.,abs(r.x+.15))*smoothstep(.6,.3,abs(y-.6));
-  return col+box*1.4;
+  float y=r.y+(mouse.y-.5)*.3;
+  float w=.35+rg*.9;
+  vec3 col=mix(vec3(.04,.045,.04), vec3(.66,.68,.66), smoothstep(-.9-w*.3,.9+w*.3,y));
+  col*=1.-.55*exp(-pow((y+.05)/(.09+rg*.35),2.));             // soft dark band gives tubes their shape
+  float kd=length(vec2(r.x+.35,y-.45));
+  col+=vec3(1.,.98,.94)*1.7*exp(-kd*kd/pow(.17+rg*.35,2.))*(1.-.45*rg);
+  float fd=length(vec2(r.x-.55,y-.05));
+  col+=vec3(.85,.9,.95)*.55*exp(-fd*fd/pow(.12+rg*.35,2.));
+  col*=mix(1.,.45,smoothstep(.4,1.,abs(r.x)));
+  return col*vec3(.96,.98,.93);                                 // slight warm-green grey, like nickel silver
 }
 
 void main(){
@@ -246,7 +235,7 @@ void main(){
   vec2 px=1./res;
   float h=H(q);
   float hpx=h*scale;                                    // signed distance-ish, device px
-  vec2 p=(vec2(gl_FragCoord.x, res.y-gl_FragCoord.y)/dpr - view.yz)/view.x;   // world px: wear sticks to the metal when zooming
+  vec2 p=(vec2(gl_FragCoord.x, res.y-gl_FragCoord.y)/dpr - view.yz)/view.x;   // world px: texture sticks to the metal when zooming
 
   vec3 bgc; {
     vec2 c=(uv-.5)*res/res.y;
@@ -273,43 +262,40 @@ void main(){
   float dx=(H(q+vec2(e*px.x,0.))-H(q-vec2(e*px.x,0.)))/e;
   float dy=(H(q+vec2(0.,e*px.y))-H(q-vec2(0.,e*px.y)))/e;
   vec3 n=normalize(vec3(-dx,-dy,1./scale));
+  float top=n.z;                                         // 1 on crests, low on the flanks
 
-  // --- wear: dents bend the normal, roughness blurs the reflection ---
-  float dent(vec2 z);
-  vec2 dg = vec2(vn((p+vec2(1,0))/26.)-vn((p-vec2(1,0))/26.), vn((p+vec2(0,1))/26.)-vn((p-vec2(0,1))/26.))
-          + .5*vec2(vn((p+vec2(1,0))/8.)-vn((p-vec2(1,0))/8.), vn((p+vec2(0,1))/8.)-vn((p-vec2(0,1))/8.));
-  n=normalize(n+vec3(dg*wear*1.3,0.));
-  float rough=(.015+.09*vn(p/70.))*wear;
+  // --- used-metal surface: organic, no drawn lines ---
+  float patina=fbm(p/45.);                               // large soft mottling
+  float micro =fbm(p/2.6);                               // fine grain, reads as satin texture up close
+  vec2 mg=vec2(fbm((p+vec2(1,0))/2.6)-fbm((p-vec2(1,0))/2.6), fbm((p+vec2(0,1))/2.6)-fbm((p-vec2(0,1))/2.6));
+  vec2 lg=vec2(fbm((p+vec2(2,0))/22.)-fbm((p-vec2(2,0))/22.), fbm((p+vec2(0,2))/22.)-fbm((p-vec2(0,2))/22.));
+  n=normalize(n+vec3(mg*(.05+.12*wear)+lg*.7*wear,0.));  // fine grain + gentle hand-worked waviness
+  float polish=smoothstep(.75,.98,top);                  // high points get rubbed shiny with use
+  float rg=clamp(finish*.75 + wear*.35*smoothstep(.35,.7,patina) + .08*micro, 0., 1.);
+  rg*=mix(1.,.55,polish*wear);
 
   vec3 v=vec3(0.,0.,-1.);
-  vec3 c=vec3(0.);
-  c+=env(reflect(v,normalize(n+vec3( rough, rough*.3,0.))));
-  c+=env(reflect(v,normalize(n+vec3(-rough, rough,0.))));
-  c+=env(reflect(v,normalize(n+vec3( rough*.4,-rough,0.))));
-  c+=env(reflect(v,normalize(n+vec3(-rough*.6,-rough*.5,0.))));
-  c*=.25;
+  vec3 j=vec3((hash(gl_FragCoord.xy)-.5), (hash(gl_FragCoord.yx+3.)-.5), 0.)*rg*.25;   // dither blur
+  vec3 c=.5*(env(reflect(v,normalize(n+j)),rg)+env(reflect(v,normalize(n-j)),rg));
   float fres=pow(1.-n.z,2.);
 
-  if (mode>.5&&mode<1.5) c=c*vec3(1.,.76,.38)+fres*vec3(.25,.12,0.);
+  // soft highlight: broad and dim when matte, small and bright when polished
+  vec3 L=normalize(vec3(-.45,.55,1.));
+  float sp=pow(max(dot(reflect(-L,n),vec3(0,0,1)),0.), mix(140.,14.,rg));
+  c+=vec3(1.,.99,.95)*sp*mix(1.3,.35,rg);
+  c+=fres*.10*vec3(.9,.95,.9);                           // faint light rim on the edges
+
+  // tarnish: low areas and patches go darker and a touch warmer
+  float tarn=wear*(.55*(1.-top)+.45*smoothstep(.45,.8,patina));
+  c*=mix(vec3(1.),vec3(.62,.6,.55),tarn*.8);
+  c*=.96+.08*micro;                                      // very fine tonal grain
+
+  if (mode>.5&&mode<1.5) c=c*vec3(1.05,.8,.42)+fres*vec3(.2,.1,0.);
   else if (mode>1.5&&mode<2.5) c=mix(c,c*hue(n.x*.7+n.y*.5+time*.05+h*.6)*1.5,.75);
-  else if (mode>2.5) c=c*vec3(.85,.92,1.)+fres*.2;
+  else if (mode>2.5) c=c*vec3(.86,.93,1.)+fres*.15;
 
-  vec3 L=normalize(vec3(-.5,.6,1.));
-  c+=pow(max(dot(reflect(-L,n),vec3(0,0,1)),0.),90.)*1.4*(1.-.6*wear);
-
-  // --- wear: scratches, pits, grime ---
-  float sc=max(max(scratches(p,.35,11.,1.),scratches(p,1.25,17.,2.)),
-               max(max(scratches(p,2.05,23.,3.),scratches(p,2.8,13.,4.)),scratches(p,-.6,29.,5.)));
-  float lum=dot(c,vec3(.3,.5,.2));
-  vec3 scol=vec3(mix(.1,1.3,smoothstep(.3,.7,vn(p/30.+7.))))*mix(vec3(1.),c/max(lum,.01),.4);
-  c=mix(c,scol,sc*wear*.85);
-  vec2 cell=floor(p/7.); float hp=hash(cell);
-  float pit=hp>.975 ? 1.-smoothstep(.5,1.5,length(p-(cell*7.+3.5+(vec2(hash(cell+3.),hash(cell+9.))-.5)*3.))) : 0.;
-  c*=1.-.75*pit*wear;
-  c*=1.-.22*wear*smoothstep(.4,.9,vn(p/90.+3.));
-
-  c*=mix(1.,.55,smoothstep(.15,0.,h));                  // darker rim grounds the edge
-  c=c/(1.+c*.15);
+  c*=mix(1.,.7,smoothstep(.15,0.,h));                   // grounded edge
+  c=c/(1.+c*.2);
   float mask=clamp(hpx+.5,0.,1.);
   gl_FragColor=vec4(mix(bgc,c,mask),1.);
 }`.replace('float dent(vec2 z);',''));
@@ -348,7 +334,7 @@ let mainA, mainB, layS, layT;          // committed strokes (ping-pong), live st
 const history = [];                    // finished strokes, css px: {pts:[{x,y,s,w}], tin, tout}
 let cur = null, frozen = 0, tailDirty = false, needRebuild = false;
 
-const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:35, mode:0};
+const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:45, finish:40, mode:0};
 const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], pen:[20,30]};
 const kNorm = () => S.merge/100*1.6*V.z;                   // smooth-max radius, in REF units (scales with zoom)
 const profExp = () => 2 - S.prof/100*1.25;                // 2 = round ... 0.75 = sharp ridge
@@ -550,7 +536,7 @@ function render(t){
   gl.uniform2f(u('res'),W,H); gl.uniform2f(u('mouse'),mx,my);
   gl.uniform1f(u('time'),t/1000); gl.uniform1f(u('mode'),S.mode);
   gl.uniform1f(u('scale'),REF*DPR); gl.uniform1f(u('dpr'),DPR);
-  gl.uniform1f(u('k'),kNorm()); gl.uniform1f(u('wear'),S.wear/100);
+  gl.uniform1f(u('k'),kNorm()); gl.uniform1f(u('wear'),S.wear/100); gl.uniform1f(u('finish'),S.finish/100);
   gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, refTex); gl.uniform1i(u('ref'),3);
   const rs = toS(ref.x, ref.y);
   gl.uniform4f(u('refBox'), rs.x, rs.y, ref.w*ref.s*V.z, ref.h*ref.s*V.z);
@@ -565,7 +551,7 @@ function frame(t){ lastFrameT = t; render(t); requestAnimationFrame(frame); }
 
 /* ================= UI ================= */
 const $ = id => document.getElementById(id);
-const fmt = {size:v=>v+' px', smooth:v=>v+'%', tin:v=>v?v+' px':'Off', tout:v=>v?v+' px':'Off', prof:v=>v+'%', merge:v=>v+'%', wear:v=>v+'%'};
+const fmt = {size:v=>v+' px', smooth:v=>v+'%', tin:v=>v?v+' px':'Off', tout:v=>v?v+' px':'Off', prof:v=>v+'%', merge:v=>v+'%', wear:v=>v+'%', finish:v=>v+'%'};
 function sync(){ for (const k in fmt){ $(k).value = S[k]; $('v-'+k).textContent = fmt[k](S[k]); } }
 for (const k in fmt) $(k).addEventListener('input', e => {
   S[k] = +e.target.value; $('v-'+k).textContent = fmt[k](S[k]);

@@ -243,7 +243,7 @@ vec3 env(vec3 r, float rg){
 
 void main(){
   vec2 q=uv;
-  if (mode>2.5) q+=.0022*vec2(sin(uv.y*38.+time*2.1),cos(uv.x*33.+time*1.6));
+  if (mode>2.5 && mode<3.5) q+=.0022*vec2(sin(uv.y*38.+time*2.1),cos(uv.x*33.+time*1.6));
   vec2 px=1./res;
   float h=H(q);
   float hpx=h*scale;                                    // signed distance-ish, device px
@@ -304,7 +304,7 @@ void main(){
 
   if (mode>.5&&mode<1.5) c=c*vec3(1.05,.8,.42)+fres*vec3(.2,.1,0.);
   else if (mode>1.5&&mode<2.5) c=mix(c,c*hue(n.x*.7+n.y*.5+time*.05+h*.6)*1.5,.75);
-  else if (mode>2.5) c=c*vec3(.86,.93,1.)+fres*.15;
+  else if (mode>2.5 && mode<3.5) c=c*vec3(.86,.93,1.)+fres*.15;
 
   // ---- carved stone: flat face, chiselled bevel, craggy relief, grime in the crevices ----
   if (mode>3.5){

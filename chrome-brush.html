@@ -77,6 +77,11 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
     <div class="row"><div class="top"><span>Wear</span><span id="v-wear"></span></div><input id="wear" type="range" min="0" max="100" value="45"><div class="ends"><span>New</span><span>Used</span></div></div>
   </div>
   <div class="group">
+    <h3>Edit anchors</h3>
+    <div class="row"><div class="top"><span>Anchor detail</span><span id="v-detail"></span></div><input id="detail" type="range" min="0" max="100" value="35"><div class="ends"><span>Fewer</span><span>More</span></div></div>
+    <p class="note">Sets how many anchors a stroke gets when you select it in Edit mode. Changing it refits the selected stroke.</p>
+  </div>
+  <div class="group">
     <h3>Symmetry</h3>
     <div class="chips" id="syms">
       <button data-s="off" class="on">Off</button>
@@ -334,7 +339,7 @@ let mainA, mainB, layS, layT;          // committed strokes (ping-pong), live st
 const history = [];                    // finished strokes, css px: {pts:[{x,y,s,w}], tin, tout}
 let cur = null, frozen = 0, tailDirty = false, needRebuild = false;
 
-const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:45, finish:40, mode:0};
+const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:45, finish:40, detail:35, mode:0};
 const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], pen:[20,30]};
 const kNorm = () => S.merge/100*1.6*V.z;                   // smooth-max radius, in REF units (scales with zoom)
 const profExp = () => 2 - S.prof/100*1.25;                // 2 = round ... 0.75 = sharp ridge
@@ -551,12 +556,14 @@ function frame(t){ lastFrameT = t; render(t); requestAnimationFrame(frame); }
 
 /* ================= UI ================= */
 const $ = id => document.getElementById(id);
-const fmt = {size:v=>v+' px', smooth:v=>v+'%', tin:v=>v?v+' px':'Off', tout:v=>v?v+' px':'Off', prof:v=>v+'%', merge:v=>v+'%', wear:v=>v+'%', finish:v=>v+'%'};
+const fmt = {size:v=>v+' px', smooth:v=>v+'%', tin:v=>v?v+' px':'Off', tout:v=>v?v+' px':'Off', prof:v=>v+'%', merge:v=>v+'%', wear:v=>v+'%', finish:v=>v+'%', detail:v=>v+'%'};
 function sync(){ for (const k in fmt){ $(k).value = S[k]; $('v-'+k).textContent = fmt[k](S[k]); } }
 for (const k in fmt) $(k).addEventListener('input', e => {
   S[k] = +e.target.value; $('v-'+k).textContent = fmt[k](S[k]);
   if (k==='prof' || k==='merge') needRebuild = true;   // these reshape every stroke
+  if (k==='detail' && editMode && sel && history[sel.i]){ makePath(history[sel.i]); sel.a = -1; }
 });
+$('detail').addEventListener('pointerdown', () => { if (editMode && sel) pushUndo(); });   // one undo step per slider drag
 const presetBtns = [...document.querySelectorAll('[data-p]')];
 presetBtns.forEach(b => b.onclick = () => {
   S.preset = b.dataset.p; [S.tin, S.tout] = PRESETS[S.preset];
@@ -813,32 +820,86 @@ function setEdit(on){
 }
 $('edit').onclick = () => setEdit(!editMode);
 
-// Ramer-Douglas-Peucker on (x, y, width): keeps corners and places where width changes
-function simplify(P, tol){
-  const keep = new Uint8Array(P.length); keep[0] = keep[P.length-1] = 1;
-  const st = [[0, P.length-1]];
-  while (st.length){
-    const [a,b] = st.pop(); let md = 0, mi = -1;
-    const ax=P[a].x, ay=P[a].y, aw=P[a].w*.5, dx=P[b].x-ax, dy=P[b].y-ay, dw=P[b].w*.5-aw, L=dx*dx+dy*dy+dw*dw||1;
-    for (let i=a+1;i<b;i++){
-      const t = Math.max(0, Math.min(1, ((P[i].x-ax)*dx+(P[i].y-ay)*dy+(P[i].w*.5-aw)*dw)/L));
-      const d = Math.hypot(P[i].x-ax-dx*t, P[i].y-ay-dy*t, P[i].w*.5-aw-dw*t);
-      if (d > md){ md = d; mi = i; }
-    }
-    if (md > tol){ keep[mi] = 1; st.push([a,mi],[mi,b]); }
+// ---- Curve fitting (Schneider's algorithm, as in Illustrator/Inkscape freehand tools) ----
+// Fits as few cubic beziers as possible through the drawn points within `err` px.
+const vadd=(a,b)=>({x:a.x+b.x,y:a.y+b.y}), vsub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}), vmul=(a,k)=>({x:a.x*k,y:a.y*k});
+const vdot=(a,b)=>a.x*b.x+a.y*b.y, vlen=a=>Math.hypot(a.x,a.y), vnrm=a=>{ const l=vlen(a)||1; return {x:a.x/l,y:a.y/l}; };
+function bzPt(b,t){ const u=1-t; return {x:u*u*u*b[0].x+3*u*u*t*b[1].x+3*u*t*t*b[2].x+t*t*t*b[3].x, y:u*u*u*b[0].y+3*u*u*t*b[1].y+3*u*t*t*b[2].y+t*t*t*b[3].y}; }
+function bzD1(b,t){ const u=1-t; return vadd(vadd(vmul(vsub(b[1],b[0]),3*u*u), vmul(vsub(b[2],b[1]),6*u*t)), vmul(vsub(b[3],b[2]),3*t*t)); }
+function bzD2(b,t){ return vadd(vmul(vadd(vsub(b[2],vmul(b[1],2)),b[0]),6*(1-t)), vmul(vadd(vsub(b[3],vmul(b[2],2)),b[1]),6*t)); }
+function chordU(P){ const u=[0]; for (let i=1;i<P.length;i++) u.push(u[i-1]+vlen(vsub(P[i],P[i-1]))); const L=u[u.length-1]||1; return u.map(x=>x/L); }
+function genBez(P,u,t1,t2){
+  const p0=P[0], p3=P[P.length-1]; let c00=0,c01=0,c11=0,x0=0,x1=0;
+  for (let i=0;i<P.length;i++){
+    const t=u[i], m=1-t, A1=vmul(t1,3*m*m*t), A2=vmul(t2,3*m*t*t);
+    c00+=vdot(A1,A1); c01+=vdot(A1,A2); c11+=vdot(A2,A2);
+    const tmp=vsub(P[i], bzPt([p0,p0,p3,p3],t)); x0+=vdot(A1,tmp); x1+=vdot(A2,tmp);
   }
-  return P.filter((_,i) => keep[i]);
+  const det=c00*c11-c01*c01, seg=vlen(vsub(p3,p0));
+  let aL = det ? (x0*c11-x1*c01)/det : 0, aR = det ? (c00*x1-c01*x0)/det : 0;
+  if (aL < 1e-6*seg || aR < 1e-6*seg){ aL = aR = seg/3; }
+  return [p0, vadd(p0,vmul(t1,aL)), vadd(p3,vmul(t2,aR)), p3];
+}
+function maxErr(P,b,u){ let me=0, si=Math.floor(P.length/2);
+  for (let i=1;i<P.length-1;i++){ const d=vlen(vsub(bzPt(b,u[i]),P[i])); if (d>me){ me=d; si=i; } } return [me,si]; }
+function fitCubic(P,t1,t2,err,out){
+  if (P.length===2){ const d=vlen(vsub(P[1],P[0]))/3; out.push([P[0],vadd(P[0],vmul(t1,d)),vadd(P[1],vmul(t2,d)),P[1]]); return; }
+  let u=chordU(P), b=genBez(P,u,t1,t2), [me,si]=maxErr(P,b,u);
+  if (me<err){ out.push(b); return; }
+  if (me<err*4){
+    for (let k=0;k<20;k++){
+      u=u.map((t,i)=>{ const d=vsub(bzPt(b,t),P[i]), q1=bzD1(b,t), q2=bzD2(b,t), den=vdot(q1,q1)+vdot(d,q2);
+        return den ? Math.min(1,Math.max(0,t-vdot(d,q1)/den)) : t; });
+      b=genBez(P,u,t1,t2); [me,si]=maxErr(P,b,u);
+      if (me<err){ out.push(b); return; }
+    }
+  }
+  const tc=vnrm(vsub(P[si-1],P[si+1]));
+  fitCubic(P.slice(0,si+1),t1,tc,err,out);
+  fitCubic(P.slice(si),vmul(tc,-1),t2,err,out);
+}
+function fitPath(src, err){
+  // resample to ~3px spacing: removes jitter and speeds up fitting
+  const P=[{x:src[0].x,y:src[0].y}];
+  for (const p of src) if (vlen(vsub(p,P[P.length-1]))>=3) P.push({x:p.x,y:p.y});
+  const last=src[src.length-1]; if (vlen(vsub(last,P[P.length-1]))>.5) P.push({x:last.x,y:last.y});
+  if (P.length<2) P.push({x:P[0].x+.5,y:P[0].y});
+  // sharp corners (> ~60 degree turn) become real corner anchors
+  const cuts=[0], k=2;
+  for (let i=k;i<P.length-k;i++){
+    const a=vnrm(vsub(P[i],P[i-k])), b=vnrm(vsub(P[i+k],P[i]));
+    if (vdot(a,b)<.5 && i-cuts[cuts.length-1]>=k){
+      let j=i; while (j+1<P.length-k && vdot(vnrm(vsub(P[j+1],P[j+1-k])),vnrm(vsub(P[j+1+k],P[j+1])))<vdot(vnrm(vsub(P[j],P[j-k])),vnrm(vsub(P[j+k],P[j])))) j++;
+      cuts.push(j); i=j+k;
+    }
+  }
+  cuts.push(P.length-1);
+  const bz=[];
+  for (let c=0;c<cuts.length-1;c++){
+    const Q=P.slice(cuts[c],cuts[c+1]+1); if (Q.length<2) continue;
+    const t1=vnrm(vsub(Q[Math.min(2,Q.length-1)],Q[0])), t2=vnrm(vsub(Q[Math.max(Q.length-3,0)],Q[Q.length-1]));
+    fitCubic(Q,t1,t2,err,bz);
+  }
+  const A=[{x:bz[0][0].x, y:bz[0][0].y, hi:{...bz[0][0]}, ho:{...bz[0][1]}}];
+  bz.forEach((b,i)=>A.push({x:b[3].x, y:b[3].y, hi:{...b[2]}, ho: bz[i+1] ? {...bz[i+1][1]} : {...b[3]}}));
+  return A;
+}
+const detailErr = () => 12*Math.pow(.1, S.detail/100);     // 12 px (fewest anchors) ... 1.2 px (most)
+function widthAt(st, u){            // stroke width along its length (0..1), independent of anchors
+  const W=st.wprof, x=Math.min(1,Math.max(0,u))*(W.length-1), i=Math.floor(x), f=x-i;
+  return W[i]+((W[Math.min(i+1,W.length-1)])-W[i])*f;
 }
 function makePath(st){
-  const A = simplify(st.pts, 2.5).map(p => ({x:p.x, y:p.y, w:p.w}));
-  if (A.length === 1) A.push({x:A[0].x+.5, y:A[0].y, w:A[0].w});
-  // Catmull-Rom tangents -> bezier handles, so the path starts out smooth
-  for (let i=0;i<A.length;i++){
-    const p0 = A[Math.max(0,i-1)], p2 = A[Math.min(A.length-1,i+1)];
-    const tx = (p2.x-p0.x)/6, ty = (p2.y-p0.y)/6;
-    A[i].hi = {x:A[i].x-tx, y:A[i].y-ty}; A[i].ho = {x:A[i].x+tx, y:A[i].y+ty};
+  if (!st.src) st.src = (st.path ? pathPts(st) : st.pts).map(p=>({x:p.x,y:p.y,s:p.s,w:p.w}));
+  if (!st.wprof){
+    const P=st.src, T=P[P.length-1].s||1, W=[]; let j=0;
+    for (let i=0;i<64;i++){ const s=i/63*T; while (j<P.length-2 && P[j+1].s<s) j++;
+      const a=P[j], b=P[Math.min(j+1,P.length-1)], f=b.s>a.s ? (s-a.s)/(b.s-a.s) : 0; W.push(a.w+(b.w-a.w)*Math.min(1,Math.max(0,f))); }
+    st.wprof = W;
   }
-  st.path = A; delete st._cache;
+  st.path = fitPath(st.src, detailErr());
+  st.path.forEach(a => a.w = 0);
+  delete st._cache; needRebuild = true;
 }
 function bez(a,b,c,d,t){ const u=1-t; return u*u*u*a + 3*u*u*t*b + 3*u*t*t*c + t*t*t*d; }
 function pathPts(st){
@@ -856,9 +917,10 @@ function pathPts(st){
       out.push({x, y, s, w:p.w+(q.w-p.w)*t});
     }
   }
+  if (st.wprof){ const T=s||1; for (const o of out) o.w = widthAt(st, o.s/T); }
   return st._cache = out;
 }
-function changed(st){ delete st._cache; needRebuild = true; }
+function changed(st){ delete st._cache; st.src = null; needRebuild = true; }
 
 function hitStroke(w){
   for (let i=history.length-1;i>=0;i--){

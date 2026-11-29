@@ -5,48 +5,115 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chrome Brush</title>
 <style>
-:root{--bg:#0a0a0b;--ink:#e9e9ec;--dim:#8a8a92;--panel:rgba(20,20,23,.72);--line:rgba(255,255,255,.09)}
+:root{--bg:#0a0a0b;--ink:#e9e9ec;--dim:#8a8a92;--panel:rgba(20,20,23,.78);--line:rgba(255,255,255,.09)}
 *{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
 html,body{height:100%;background:var(--bg);color:var(--ink);font:13px/1.3 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
-canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
-.bar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#gl{cursor:crosshair}
+#guide{pointer-events:none}
+.glass{background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.bar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;padding:6px}
 button{all:unset;cursor:pointer;padding:7px 11px;border-radius:9px;color:var(--dim);transition:.15s}
 button:hover{color:var(--ink);background:rgba(255,255,255,.05)}
+button:focus-visible{outline:1px solid #aaa}
 button.on{color:#111;background:linear-gradient(180deg,#fafafa,#9a9aa2)}
 .sep{width:1px;height:20px;background:var(--line);margin:0 4px}
-label{display:flex;gap:8px;align-items:center;color:var(--dim);padding:0 6px}
-input[type=range]{width:90px;accent-color:#ccc}
-.hint{position:fixed;top:18px;left:50%;transform:translateX(-50%);color:var(--dim);letter-spacing:.08em;text-transform:uppercase;font-size:11px;pointer-events:none;transition:opacity .6s;white-space:nowrap}
+.panel{position:fixed;top:16px;right:16px;width:272px;max-height:calc(100% - 100px);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
+.panel h3{font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chips button{padding:6px 9px;font-size:12px;border:1px solid var(--line)}
+.row{display:flex;flex-direction:column;gap:6px}
+.row .top{display:flex;justify-content:space-between;color:var(--dim)}
+.row .top span:last-child{color:var(--ink);font-variant-numeric:tabular-nums}
+.row .ends{display:flex;justify-content:space-between;font-size:10px;color:#5d5d64;text-transform:uppercase;letter-spacing:.06em}
+input[type=range]{width:100%;accent-color:#d6d6dc}
+.group{display:flex;flex-direction:column;gap:12px}
+.hint{position:fixed;top:18px;left:18px;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;font-size:11px;pointer-events:none;transition:opacity .6s}
+.err{position:fixed;inset:0;display:grid;place-items:center;color:var(--dim);padding:24px;text-align:center}
+@media (max-width:640px){
+  .panel{top:auto;left:16px;right:16px;width:auto;bottom:118px;max-height:45%}
+  .hint{display:none}
+}
 </style>
 </head>
 <body>
 <canvas id="gl"></canvas>
-<div class="hint" id="hint">Draw anywhere · 1–4 materials · [ ] size · C clear · S save</div>
-<div class="bar">
+<canvas id="guide"></canvas>
+<div class="hint" id="hint">Draw anywhere · 1–4 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
+
+<div class="panel glass" id="panel">
+  <div class="group">
+    <h3>Brush</h3>
+    <div class="chips" id="presets">
+      <button data-p="taper" class="on">Taper</button>
+      <button data-p="uniform">Uniform</button>
+      <button data-p="speed">Speed</button>
+      <button data-p="calli">Calligraphy</button>
+      <button data-p="pen">Pen pressure</button>
+    </div>
+  </div>
+  <div class="group">
+    <h3>Stroke</h3>
+    <div class="row"><div class="top"><span>Size</span><span id="v-size"></span></div><input id="size" type="range" min="6" max="80" value="26"></div>
+    <div class="row"><div class="top"><span>Smoothing</span><span id="v-smooth"></span></div><input id="smooth" type="range" min="0" max="100" value="40"></div>
+    <div class="row"><div class="top"><span>Taper start</span><span id="v-tin"></span></div><input id="tin" type="range" min="0" max="400" value="140"></div>
+    <div class="row"><div class="top"><span>Taper end</span><span id="v-tout"></span></div><input id="tout" type="range" min="0" max="400" value="180"></div>
+  </div>
+  <div class="group">
+    <h3>Metal</h3>
+    <div class="row"><div class="top"><span>Profile</span><span id="v-prof"></span></div><input id="prof" type="range" min="0" max="100" value="60"><div class="ends"><span>Round</span><span>Ridge</span></div></div>
+    <div class="row"><div class="top"><span>Merge</span><span id="v-merge"></span></div><input id="merge" type="range" min="0" max="100" value="45"><div class="ends"><span>Hard cross</span><span>Liquid blob</span></div></div>
+    <div class="row"><div class="top"><span>Wear</span><span id="v-wear"></span></div><input id="wear" type="range" min="0" max="100" value="35"><div class="ends"><span>Mirror</span><span>Beaten up</span></div></div>
+  </div>
+</div>
+
+<div class="bar glass">
   <button data-m="0" class="on">Chrome</button>
   <button data-m="1">Gold</button>
   <button data-m="2">Holo</button>
   <button data-m="3">Liquid</button>
   <span class="sep"></span>
-  <label>Size <input id="size" type="range" min="6" max="80" value="26"></label>
-  <span class="sep"></span>
+  <button id="toggle" class="on">Settings</button>
+  <button id="undo">Undo</button>
   <button id="clear">Clear</button>
   <button id="save">Save</button>
 </div>
+
 <script>
 (() => {
 const cv = document.getElementById('gl');
-const gl = cv.getContext('webgl', {preserveDrawingBuffer:true, antialias:false});
+const guide = document.getElementById('guide'), gx = guide.getContext('2d');
 const hint = document.getElementById('hint');
+const gl = cv.getContext('webgl', {preserveDrawingBuffer:true, antialias:false});
+function fail(msg){ document.body.insertAdjacentHTML('beforeend', `<div class="err">${msg}</div>`); }
+if (!gl) { fail('WebGL is not available in this browser.'); return; }
 
-// ---------- precision setup ----------
-// The height map is a float texture so the surface has smooth curvature (no 8-bit ridges).
-// Stamps merge with MAX blending, so overlapping strokes fuse into one tube.
-const halfExt = gl.getExtension('OES_texture_half_float');
-gl.getExtension('OES_texture_half_float_linear');
-gl.getExtension('OES_texture_float'); gl.getExtension('OES_texture_float_linear');
+/* ================= GPU setup =================
+   Every stroke is stored as a signed height field (float texture):
+   positive inside the metal, negative outside, in units of REF css px.
+   - Within one stroke, pieces combine with MAX (no self-blobs).
+   - Strokes combine with a polynomial SMOOTH-MAX, which bulges where they meet:
+     that is the liquid-metal blob at intersections.                         */
+const hf = gl.getExtension('OES_texture_half_float'); gl.getExtension('OES_texture_half_float_linear');
+const ff = gl.getExtension('OES_texture_float'); gl.getExtension('OES_texture_float_linear');
+gl.getExtension('EXT_color_buffer_half_float'); gl.getExtension('WEBGL_color_buffer_float');
 const maxExt = gl.getExtension('EXT_blend_minmax');
-const TYPE = halfExt ? halfExt.HALF_FLOAT_OES : gl.UNSIGNED_BYTE;
+let TYPE = null;
+for (const t of [hf && hf.HALF_FLOAT_OES, ff && gl.FLOAT]) {
+  if (!t) continue;
+  const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,4,4,0,gl.RGBA,t,null);
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tx,0);
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.deleteFramebuffer(fb); gl.deleteTexture(tx);
+  if (ok) { TYPE = t; break; }
+}
+if (!TYPE || !maxExt) { fail('This browser can’t render float textures, which the metal needs. Try Chrome, Edge, Firefox or Safari on a recent device.'); return; }
+
+const REF = 60;          // height unit in css px
+const EMPTY = -10;       // "far outside" value
 
 function prog(vs, fs, names){
   const p = gl.createProgram();
@@ -56,7 +123,152 @@ function prog(vs, fs, names){
     gl.attachShader(p,o);
   }
   (names||['p']).forEach((n,i)=>gl.bindAttribLocation(p,i,n));
-  gl.linkProgram(p); return p;
+  gl.linkProgram(p);
+  const u = {}; p.u = n => u[n] ?? (u[n] = gl.getUniformLocation(p,n));
+  return p;
+}
+const VS_FULL = `attribute vec2 p; varying vec2 uv; void main(){ uv=p*.5+.5; gl_Position=vec4(p,0,1); }`;
+const SMAX = `float smax(float a,float b,float k){ if(k<1e-4) return max(a,b);
+  float h=clamp(.5+.5*(a-b)/k,0.,1.); return mix(b,a,h)+k*h*(1.-h); }`;
+
+// segment = tapered capsule from A to B. Cross-section: h = r*sqrt(1 - t^p),
+// p=2 round tube, p->1 crisp ridge line along the centre with curved shoulders.
+const segP = prog(
+`attribute vec2 p; attribute vec3 a; attribute vec3 b; uniform vec2 res;
+ varying vec2 P; varying vec3 A; varying vec3 B;
+ void main(){ P=p; A=a; B=b; vec2 c=p/res*2.-1.; gl_Position=vec4(c.x,-c.y,0,1); }`,
+`precision highp float; varying vec2 P; varying vec3 A; varying vec3 B; uniform float unit, prof;
+ void main(){
+   vec2 ab=B.xy-A.xy; float t=clamp(dot(P-A.xy,ab)/max(dot(ab,ab),1e-4),0.,1.);
+   float r=max(mix(A.z,B.z,t),.5), d=length(P-A.xy-ab*t);
+   float h = d<r ? r*sqrt(max(0.,1.-pow(d/r,prof))) : -(d-r);
+   gl_FragColor=vec4(vec3(h/unit),1.);
+ }`, ['p','a','b']);
+
+const fillP = prog(VS_FULL, `precision highp float; uniform float v; void main(){ gl_FragColor=vec4(vec3(v),1.); }`);
+
+const commitP = prog(VS_FULL, `precision highp float; varying vec2 uv;
+ uniform sampler2D m, s, t; uniform float k; ${SMAX}
+ void main(){ float a=texture2D(m,uv).r, b=max(texture2D(s,uv).r,texture2D(t,uv).r);
+   gl_FragColor=vec4(vec3(smax(a,b,k)),1.); }`);
+
+const showP = prog(VS_FULL, `
+precision highp float;
+varying vec2 uv;
+uniform sampler2D m, s, t;
+uniform vec2 res, mouse;
+uniform float time, mode, scale, dpr, k, wear;
+${SMAX}
+float H(vec2 q){ return smax(texture2D(m,q).r, max(texture2D(s,q).r, texture2D(t,q).r), k); }
+vec3 hue(float x){ return .5+.5*cos(6.2832*(x+vec3(0.,.33,.67))); }
+float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+
+// one family of straight scratches at a given angle, random length and strength
+float scratches(vec2 p, float ang, float sp, float seed){
+  float c=cos(ang), s=sin(ang); p=mat2(c,-s,s,c)*p;
+  p.y += (vn(vec2(p.x/50., seed))-.5)*2.;                 // slight wobble
+  float row=floor(p.y/sp);
+  float y0=row*sp + sp*(.15+.7*hash(vec2(row,seed)));
+  float line=1.-smoothstep(.2,1.,abs(p.y-y0));
+  float len=smoothstep(.58,.72, vn(vec2(p.x/(40.+140.*hash(vec2(seed,row))), row*1.7+seed)));
+  float keep=step(.4, hash(vec2(row*3.1,seed+5.)));
+  return line*len*keep*(.35+.65*hash(vec2(row,seed+2.)));
+}
+
+vec3 env(vec3 r){
+  float a=(mouse.x-.5)*1.4+time*.04, c=cos(a), s=sin(a);
+  r.xz=mat2(c,-s,s,c)*r.xz;
+  float y=r.y+.18+(mouse.y-.5)*.5;
+  vec3 sky=mix(vec3(1.05),vec3(.30,.37,.48),smoothstep(0.,.8,y));
+  vec3 gnd=mix(vec3(.02),vec3(.36,.33,.31),smoothstep(-.1,-.85,y));
+  vec3 col=mix(gnd,sky,smoothstep(-.02,.02,y));
+  // side walls fall off to dark, so sideways normals don't all read as flat sky
+  col*=mix(1.,.18,smoothstep(.25,.85,abs(r.x)));
+  col+=vec3(.08,.09,.11)*smoothstep(.9,.6,abs(r.x))*(1.-smoothstep(.2,.4,abs(r.x)));
+  float box=smoothstep(.10,.02,abs(r.x-.42))*smoothstep(.55,.35,abs(y-.4));
+  box+=.8*smoothstep(.06,0.,abs(r.x+.55))*smoothstep(.7,.3,abs(y-.15));
+  // vertical strip lights at the sides, catch light on vertical strokes
+  box+=.9*smoothstep(.035,0.,abs(r.x-.72))*smoothstep(.9,.5,abs(y));
+  box+=.6*smoothstep(.05,0.,abs(r.x+.8))*smoothstep(.9,.4,abs(y+.2));
+  box+=.5*smoothstep(.02,0.,abs(r.x+.15))*smoothstep(.6,.3,abs(y-.6));
+  return col+box*1.4;
+}
+
+void main(){
+  vec2 q=uv;
+  if (mode>2.5) q+=.0022*vec2(sin(uv.y*38.+time*2.1),cos(uv.x*33.+time*1.6));
+  vec2 px=1./res;
+  float h=H(q);
+  float hpx=h*scale;                                    // signed distance-ish, device px
+  vec2 p=gl_FragCoord.xy/dpr;                           // css px, for wear patterns
+
+  vec3 bgc; {
+    vec2 c=(uv-.5)*res/res.y;
+    bgc=vec3(.045,.045,.05)*(1.-.6*dot(c,c));
+    float sh=0.;
+    for(int i=1;i<=5;i++) sh+=clamp(H(uv+vec2(-5.,9.)*px*float(i)*dpr),0.,1.);
+    bgc*=1.-.6*smoothstep(0.,1.5,sh);
+    float g=fract(sin(dot(gl_FragCoord.xy+fract(time)*91.,vec2(12.9898,78.233)))*43758.5453);
+    bgc+=(g-.5)*.014;
+  }
+  if (hpx < -1.) { gl_FragColor=vec4(bgc,1.); return; }
+
+  float e=1.5;
+  float dx=(H(q+vec2(e*px.x,0.))-H(q-vec2(e*px.x,0.)))/e;
+  float dy=(H(q+vec2(0.,e*px.y))-H(q-vec2(0.,e*px.y)))/e;
+  vec3 n=normalize(vec3(-dx,-dy,1./scale));
+
+  // --- wear: dents bend the normal, roughness blurs the reflection ---
+  float dent(vec2 z);
+  vec2 dg = vec2(vn((p+vec2(1,0))/26.)-vn((p-vec2(1,0))/26.), vn((p+vec2(0,1))/26.)-vn((p-vec2(0,1))/26.))
+          + .5*vec2(vn((p+vec2(1,0))/8.)-vn((p-vec2(1,0))/8.), vn((p+vec2(0,1))/8.)-vn((p-vec2(0,1))/8.));
+  n=normalize(n+vec3(dg*wear*1.3,0.));
+  float rough=(.015+.09*vn(p/70.))*wear;
+
+  vec3 v=vec3(0.,0.,-1.);
+  vec3 c=vec3(0.);
+  c+=env(reflect(v,normalize(n+vec3( rough, rough*.3,0.))));
+  c+=env(reflect(v,normalize(n+vec3(-rough, rough,0.))));
+  c+=env(reflect(v,normalize(n+vec3( rough*.4,-rough,0.))));
+  c+=env(reflect(v,normalize(n+vec3(-rough*.6,-rough*.5,0.))));
+  c*=.25;
+  float fres=pow(1.-n.z,2.);
+
+  if (mode>.5&&mode<1.5) c=c*vec3(1.,.76,.38)+fres*vec3(.25,.12,0.);
+  else if (mode>1.5&&mode<2.5) c=mix(c,c*hue(n.x*.7+n.y*.5+time*.05+h*.6)*1.5,.75);
+  else if (mode>2.5) c=c*vec3(.85,.92,1.)+fres*.2;
+
+  vec3 L=normalize(vec3(-.5,.6,1.));
+  c+=pow(max(dot(reflect(-L,n),vec3(0,0,1)),0.),90.)*1.4*(1.-.6*wear);
+
+  // --- wear: scratches, pits, grime ---
+  float sc=max(max(scratches(p,.35,11.,1.),scratches(p,1.25,17.,2.)),
+               max(max(scratches(p,2.05,23.,3.),scratches(p,2.8,13.,4.)),scratches(p,-.6,29.,5.)));
+  float lum=dot(c,vec3(.3,.5,.2));
+  vec3 scol=vec3(mix(.1,1.3,smoothstep(.3,.7,vn(p/30.+7.))))*mix(vec3(1.),c/max(lum,.01),.4);
+  c=mix(c,scol,sc*wear*.85);
+  vec2 cell=floor(p/7.); float hp=hash(cell);
+  float pit=hp>.975 ? 1.-smoothstep(.5,1.5,length(p-(cell*7.+3.5+(vec2(hash(cell+3.),hash(cell+9.))-.5)*3.))) : 0.;
+  c*=1.-.75*pit*wear;
+  c*=1.-.22*wear*smoothstep(.4,.9,vn(p/90.+3.));
+
+  c*=mix(1.,.55,smoothstep(.15,0.,h));                  // darker rim grounds the edge
+  c=c/(1.+c*.15);
+  float mask=clamp(hpx+.5,0.,1.);
+  gl_FragColor=vec4(mix(bgc,c,mask),1.);
+}`.replace('float dent(vec2 z);',''));
+
+const fsBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, fsBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+const segBuf = gl.createBuffer();
+function drawFull(){
+  gl.bindBuffer(gl.ARRAY_BUFFER, fsBuf);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
 }
 function makeTarget(w,h){
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
@@ -64,222 +276,218 @@ function makeTarget(w,h){
   for (const [a,b] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,a,b);
   const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
-  gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
-  return {t,f,w,h};
+  return {t,f};
+}
+function fill(tg){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,tg.f); gl.viewport(0,0,W,H); gl.disable(gl.BLEND);
+  gl.useProgram(fillP); gl.uniform1f(fillP.u('v'),EMPTY); drawFull();
 }
 
-// ---------- stamp program: draws hemispheres into the height map ----------
-const stampP = prog(
-`attribute vec2 p; attribute vec3 a; attribute vec3 b; uniform vec2 res;
- varying vec2 P; varying vec3 A; varying vec3 B;
- void main(){ P=p; A=a; B=b; gl_Position=vec4(p/res*2.-1., 0, 1); gl_Position.y*=-1.; }`,
-// exact tapered tube: distance to segment AB, radius interpolated along it
-`precision highp float; varying vec2 P; varying vec3 A; varying vec3 B; uniform float REF;
- void main(){
-   vec2 ab=B.xy-A.xy; float t=clamp(dot(P-A.xy,ab)/max(dot(ab,ab),1e-4),0.,1.);
-   float r=mix(A.z,B.z,t), d=length(P-A.xy-ab*t);
-   if(d>=r) discard;
-   gl_FragColor=vec4(vec3(sqrt(r*r-d*d)/REF),1.);
- }`, ['p','a','b']);
-const quadBuf = gl.createBuffer();
-const queue = [];   // pending segments: ax,ay,ar,bx,by,br (device px)
+/* ================= state ================= */
+let W=0, H=0, DPR=1;
+let mainA, mainB, layS, layT;          // committed strokes (ping-pong), live stroke frozen part, live tail
+const history = [];                    // finished strokes, css px: {pts:[{x,y,s,w}], tin, tout}
+let cur = null, frozen = 0, tailDirty = false, needRebuild = false;
 
-// ---------- copy program (keeps the drawing on resize) ----------
-const fsQuad = gl.createBuffer();
-gl.bindBuffer(gl.ARRAY_BUFFER, fsQuad);
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
-const VS_FULL = `attribute vec2 p; varying vec2 uv; void main(){ uv=p*.5+.5; gl_Position=vec4(p,0,1); }`;
-const copyP = prog(VS_FULL, `precision highp float; varying vec2 uv; uniform sampler2D t; uniform vec2 s;
- void main(){ vec2 q=uv*s; gl_FragColor = (q.x>1.||q.y>1.) ? vec4(0,0,0,1) : texture2D(t,q); }`);
+const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:35, mode:0};
+const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], pen:[20,30]};
+const kNorm = () => S.merge/100*1.6;                       // smooth-max radius, in REF units
+const profExp = () => 2 - S.prof/100*1.25;                // 2 = round ... 0.75 = sharp ridge
 
-// ---------- material shader ----------
-const mainP = prog(VS_FULL, `
-precision highp float;
-varying vec2 uv;
-uniform sampler2D hmap;
-uniform vec2 res, mouse;
-uniform float time, mode, scale;
-
-float H(vec2 q){ return texture2D(hmap,q).r; }
-vec3 hue(float t){ return .5+.5*cos(6.2832*(t+vec3(0.,.33,.67))); }
-
-// Studio environment: cool sky, bright horizon band, hard dark horizon, warm floor, softboxes.
-vec3 env(vec3 r){
-  float a = (mouse.x-.5)*1.4 + time*.04;
-  float c = cos(a), s = sin(a);
-  r.xz = mat2(c,-s,s,c)*r.xz;
-  float y = r.y + .18 + (mouse.y-.5)*.5;
-  vec3 sky = mix(vec3(1.05), vec3(.30,.37,.48), smoothstep(.0,.8,y));
-  vec3 gnd = mix(vec3(.02), vec3(.36,.33,.31), smoothstep(-.1,-.85,y));
-  vec3 col = mix(gnd, sky, smoothstep(-.02,.02,y));
-  float box = smoothstep(.10,.02,abs(r.x-.42))*smoothstep(.55,.35,abs(y-.4));
-  box += .8*smoothstep(.06,.0,abs(r.x+.55))*smoothstep(.7,.3,abs(y-.15));
-  return col + box*1.4;
-}
-
-void main(){
-  vec2 q = uv;
-  if (mode > 2.5) q += .0022*vec2(sin(uv.y*38.+time*2.1), cos(uv.x*33.+time*1.6));
-  vec2 px = 1./res;
-  float h = H(q);
-  // central differences at 1.5px: smooth source, so a small kernel is enough
-  float e = 1.5;
-  float dx = (H(q+vec2(e*px.x,0.)) - H(q-vec2(e*px.x,0.)))/e;
-  float dy = (H(q+vec2(0.,e*px.y)) - H(q-vec2(0.,e*px.y)))/e;
-  vec3 n = normalize(vec3(-dx, -dy, 1./scale));   // scale = brush radius: same roundness at any size
-  vec3 r = reflect(vec3(0.,0.,-1.), n);
-  float fres = pow(1.-n.z, 2.);
-
-  vec3 c = env(r);
-  if (mode > .5 && mode < 1.5){                    // Gold
-    c = c*vec3(1.,.76,.38) + fres*vec3(.25,.12,0.);
-  } else if (mode > 1.5 && mode < 2.5){            // Holo: thin-film rainbow by angle
-    c = mix(c, c*hue(n.x*.7+n.y*.5+time*.05+h*.6)*1.5, .75);
-  } else if (mode > 2.5){                          // Liquid mercury
-    c = c*vec3(.85,.92,1.) + fres*.2;
-  }
-  vec3 L = normalize(vec3(-.5,.6,1.));
-  c += pow(max(dot(reflect(-L,n), vec3(0,0,1)),0.), 90.)*1.4;   // glint
-  c *= mix(1., .55, smoothstep(.15,.0,h));                          // darken the rim: grounded edge
-
-  // anti-aliased silhouette: h is ~linear in distance near the rim, so convert to px
-  float aa = clamp(h*scale*.6, 0., 1.);
-  float mask = smoothstep(.0, 1., aa);
-
-  vec2 p = (uv-.5)*res/res.y;
-  vec3 bg = vec3(.045,.045,.05)*(1.-.6*dot(p,p));
-  float sh = 0.;
-  for (int i=1;i<=5;i++) sh += H(uv + vec2(-5.,9.)*px*float(i));
-  bg *= 1. - .6*smoothstep(0.,1.5,sh);
-  float g = fract(sin(dot(gl_FragCoord.xy+fract(time)*91.,vec2(12.9898,78.233)))*43758.5453);
-  bg += (g-.5)*.014;
-
-  c = c/(1.+c*.15);                                // soft highlight rolloff
-  gl_FragColor = vec4(mix(bg, c, mask), 1.);
-}`);
-const U = (p,n) => gl.getUniformLocation(p,n);
-
-// ---------- sizing ----------
-let W=0, H=0, DPR=1, tgt=null;
 function resize(){
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
-  const w = Math.round(innerWidth*DPR), h = Math.round(innerHeight*DPR);
-  const next = makeTarget(w,h);
-  if (tgt){   // copy old drawing into the new map, anchored top-left
-    gl.useProgram(copyP); gl.viewport(0,0,w,h);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tgt.t);
-    gl.uniform1i(U(copyP,'t'),0);
-    gl.uniform2f(U(copyP,'s'), w/tgt.w, h/tgt.h);
-    gl.disable(gl.BLEND); drawFull();
-  }
-  tgt = next; W = cv.width = w; H = cv.height = h;
-}
-function drawFull(){
-  gl.bindBuffer(gl.ARRAY_BUFFER, fsQuad);
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-  gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2);
-  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  DPR = Math.min(window.devicePixelRatio||1, 2);
+  W = cv.width = Math.round(innerWidth*DPR); H = cv.height = Math.round(innerHeight*DPR);
+  guide.width = W; guide.height = H;
+  for (const t of [mainA,mainB,layS,layT]) if (t){ gl.deleteTexture(t.t); gl.deleteFramebuffer(t.f); }
+  mainA = makeTarget(W,H); mainB = makeTarget(W,H); layS = makeTarget(W,H); layT = makeTarget(W,H);
+  rebuild();
 }
 
-// ---------- input ----------
-let size = 26, last = null, rad = 0;
-const sizeEl = document.getElementById('size');
-sizeEl.oninput = e => size = +e.target.value;
-
-cv.addEventListener('pointerdown', e => {
-  cv.setPointerCapture(e.pointerId);
-  hint.style.opacity = 0;
-  last = {x:e.clientX*DPR, y:e.clientY*DPR, t:performance.now()};
-  rad = size*DPR*0.8;                  // start thin and swell: tapered head
-  queue.push(last.x,last.y,rad,last.x,last.y,rad);
-});
-cv.addEventListener('pointermove', e => {
-  if (!last) return;
-  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-  for (const ev of evs){
-    const x = ev.clientX*DPR, y = ev.clientY*DPR, now = performance.now();
-    const d = Math.hypot(x-last.x, y-last.y);
-    if (d < 0.5) continue;
-    const speed = d/DPR / Math.max(1, now-last.t);     // css px per ms
-    const pressure = (ev.pointerType==='pen' && ev.pressure) ? 0.4+ev.pressure*1.2 : 1;
-    const target = size*DPR*pressure*Math.max(0.4, 1.1 - speed*0.22);  // fast = thinner
-    const r0 = rad; rad += (target-rad)*0.1;
-    queue.push(last.x,last.y,r0, x,y,rad);
-    last = {x,y,t:now};
+/* ================= stroke geometry ================= */
+function taperF(x){ x = Math.min(1,Math.max(0,x)); return .05 + .95*(1-(1-x)*(1-x)); }
+function cr(a,b,c,d,t){       // Catmull-Rom: smooth curve through the recorded points
+  const t2=t*t, t3=t2*t;
+  return [ .5*(2*b.x+(-a.x+c.x)*t+(2*a.x-5*b.x+4*c.x-d.x)*t2+(-a.x+3*b.x-3*c.x+d.x)*t3),
+           .5*(2*b.y+(-a.y+c.y)*t+(2*a.y-5*b.y+4*c.y-d.y)*t2+(-a.y+3*b.y-3*c.y+d.y)*t3) ];
+}
+// push capsules for path segments [from, to) of stroke st into out (device px)
+function segs(st, from, to, total, out){
+  const P = st.pts, n = P.length, D = DPR;
+  if (n === 1){ const p=P[0], r=p.w*D*((st.tin||st.tout)?.35:1); out.push(p.x*D,p.y*D,r,p.x*D,p.y*D,r); return; }
+  for (let i=from; i<to; i++){
+    const p0=P[Math.max(0,i-1)], p1=P[i], p2=P[i+1], p3=P[Math.min(n-1,i+2)];
+    const m = Math.max(1, Math.ceil(Math.hypot(p2.x-p1.x,p2.y-p1.y)/3));
+    let lx, ly, lr;
+    for (let j=0; j<=m; j++){
+      const t=j/m, [x,y]=cr(p0,p1,p2,p3,t), s=p1.s+(p2.s-p1.s)*t, w=p1.w+(p2.w-p1.w)*t;
+      const r = w*D*(st.tin>0?taperF(s/st.tin):1)*(st.tout>0?taperF((total-s)/st.tout):1);
+      if (j>0) out.push(lx,ly,lr,x*D,y*D,r);
+      lx=x*D; ly=y*D; lr=r;
+    }
   }
-});
-const end = () => { last = null; };
-cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
-
-// Height is stored as h = sqrt(1-r^2) * radius / REF, so thick and thin strokes keep correct
-// relative heights where they overlap; the shader divides by the same constant.
-const REF = 60;
-function flushStamps(){
-  if (!queue.length) return;
-  const n = queue.length/6, v = new Float32Array(n*6*8);
+}
+function drawSegs(tg, list){
+  const n = list.length/6; if (!n) return;
+  const v = new Float32Array(n*48), margin = kNorm()*REF*DPR + 2;
   const Q = [[0,0],[1,0],[0,1],[0,1],[1,0],[1,1]];
   for (let i=0;i<n;i++){
-    const [ax,ay,ar,bx,by,br] = queue.slice(i*6,i*6+6), m = Math.max(ar,br)+2;
-    const x0=Math.min(ax,bx)-m, x1=Math.max(ax,bx)+m, y0=Math.min(ay,by)-m, y1=Math.max(ay,by)+m;
+    const ax=list[i*6],ay=list[i*6+1],ar=list[i*6+2],bx=list[i*6+3],by=list[i*6+4],br=list[i*6+5];
+    const mg=Math.max(ar,br)+margin;
+    const x0=Math.min(ax,bx)-mg, x1=Math.max(ax,bx)+mg, y0=Math.min(ay,by)-mg, y1=Math.max(ay,by)+mg;
     for (let j=0;j<6;j++){
       const o=(i*6+j)*8;
       v[o]=Q[j][0]?x1:x0; v[o+1]=Q[j][1]?y1:y0;
       v[o+2]=ax; v[o+3]=ay; v[o+4]=ar; v[o+5]=bx; v[o+6]=by; v[o+7]=br;
     }
   }
-  queue.length = 0;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, tgt.f); gl.viewport(0,0,W,H);
-  gl.useProgram(stampP);
-  gl.uniform2f(U(stampP,'res'),W,H); gl.uniform1f(U(stampP,'REF'),REF);
-  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, v, gl.STREAM_DRAW);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,tg.f); gl.viewport(0,0,W,H);
+  gl.useProgram(segP);
+  gl.uniform2f(segP.u('res'),W,H); gl.uniform1f(segP.u('unit'),REF*DPR); gl.uniform1f(segP.u('prof'),profExp());
+  gl.bindBuffer(gl.ARRAY_BUFFER,segBuf); gl.bufferData(gl.ARRAY_BUFFER,v,gl.STREAM_DRAW);
   for (const i of [0,1,2]) gl.enableVertexAttribArray(i);
   gl.vertexAttribPointer(0,2,gl.FLOAT,false,32,0);
   gl.vertexAttribPointer(1,3,gl.FLOAT,false,32,8);
   gl.vertexAttribPointer(2,3,gl.FLOAT,false,32,20);
-  gl.enable(gl.BLEND);
-  if (maxExt) gl.blendEquation(maxExt.MAX_EXT); else gl.blendFunc(gl.ONE, gl.ONE);
-  gl.drawArrays(gl.TRIANGLES, 0, n*6);
-  gl.disable(gl.BLEND);
-  if (maxExt) gl.blendEquation(gl.FUNC_ADD);
-  for (const i of [1,2]) gl.disableVertexAttribArray(i);
+  gl.enable(gl.BLEND); gl.blendEquation(maxExt.MAX_EXT);
+  gl.drawArrays(gl.TRIANGLES,0,n*6);
+  gl.disable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD);
+}
+function bindLayers(p){
+  [[mainA,'m'],[layS,'s'],[layT,'t']].forEach(([tg,name],i)=>{
+    gl.activeTexture(gl.TEXTURE0+i); gl.bindTexture(gl.TEXTURE_2D,tg.t); gl.uniform1i(p.u(name),i);
+  });
+}
+function commit(){            // main = smoothmax(main, live stroke)
+  gl.bindFramebuffer(gl.FRAMEBUFFER,mainB.f); gl.viewport(0,0,W,H); gl.disable(gl.BLEND);
+  gl.useProgram(commitP); bindLayers(commitP); gl.uniform1f(commitP.u('k'),kNorm());
+  drawFull();
+  [mainA,mainB] = [mainB,mainA];
+  fill(layS); fill(layT);
+}
+function strokeAll(st){ const o=[], P=st.pts; segs(st,0,Math.max(1,P.length-1),P[P.length-1].s,o); return o; }
+function rebuild(){            // redraw every stroke: used by undo, clear, resize and metal sliders
+  fill(mainA); fill(layS); fill(layT);
+  for (const st of history){ drawSegs(layS, strokeAll(st)); commit(); }
+  if (cur){ frozen = 0; tailDirty = true; }
+  needRebuild = false;
 }
 
-// ---------- render loop ----------
-let mode=0, mx=.5, my=.5, tmx=.5, tmy=.5;
-addEventListener('pointermove', e => { tmx = e.clientX/innerWidth; tmy = 1-e.clientY/innerHeight; });
+/* ================= input ================= */
+let brush = null, cursor = null, wf = 1, lastT = 0;
+function presetFactor(ev, dx, dy, dt){
+  switch (S.preset){
+    case 'speed': { const sp = Math.hypot(dx,dy)/Math.max(1,dt); return Math.min(1.2, Math.max(.35, 1.2 - sp*.35)); }
+    case 'calli': return .18 + .82*Math.abs(Math.sin(Math.atan2(dy,dx) - Math.PI/4));
+    case 'pen':   return ev.pointerType==='pen' ? .15 + 1.3*(ev.pressure||.5) : 1;
+    default:      return 1;
+  }
+}
+function addPoint(ev){
+  cursor = {x:ev.clientX, y:ev.clientY};
+  // Smoothing = "pulled string": the brush only moves when the cursor pulls the string tight.
+  const L = S.smooth/100*70;
+  const dx = cursor.x-brush.x, dy = cursor.y-brush.y, d = Math.hypot(dx,dy);
+  if (d > L){ const k=(d-L)/d; brush.x += dx*k; brush.y += dy*k; }
+  const P = cur.pts, last = P[P.length-1];
+  const mx = brush.x-last.x, my = brush.y-last.y, md = Math.hypot(mx,my);
+  if (md < 1.5) return;
+  const now = ev.timeStamp || performance.now();
+  wf += (presetFactor(ev, mx, my, now-lastT) - wf)*.25;
+  lastT = now;
+  P.push({x:brush.x, y:brush.y, s:last.s+md, w:S.size*wf});
+  // freeze the part of the stroke the end-taper can no longer reach
+  const total = P[P.length-1].s, out = [];
+  while (frozen+2 < P.length && P[frozen+1].s < total - cur.tout){ segs(cur, frozen, frozen+1, total, out); frozen++; }
+  drawSegs(layS, out);
+  tailDirty = true;
+}
+cv.addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  cv.setPointerCapture(e.pointerId);
+  hint.style.opacity = 0;
+  brush = {x:e.clientX, y:e.clientY}; cursor = {...brush};
+  wf = S.preset==='pen' ? presetFactor(e,1,0,16) : 1; lastT = e.timeStamp || performance.now();
+  cur = {pts:[{x:brush.x, y:brush.y, s:0, w:S.size*wf}], tin:S.tin, tout:S.tout};
+  frozen = 0; tailDirty = true;
+});
+cv.addEventListener('pointermove', e => {
+  if (!cur) return;
+  for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) addPoint(ev);
+  if (!e.getCoalescedEvents || !e.getCoalescedEvents().length) addPoint(e);
+});
+function finish(){
+  if (!cur) return;
+  drawTail(); commit(); history.push(cur); cur = null; brush = null;
+  gx.clearRect(0,0,W,H);
+}
+cv.addEventListener('pointerup', finish); cv.addEventListener('pointercancel', finish);
 
+function drawTail(){
+  fill(layT);
+  const P = cur.pts, out = [];
+  segs(cur, frozen, Math.max(frozen+1, P.length-1), P[P.length-1].s, out);
+  drawSegs(layT, out); tailDirty = false;
+}
+function drawGuide(){
+  gx.clearRect(0,0,W,H);
+  if (!cur || S.smooth === 0) return;
+  gx.strokeStyle = 'rgba(255,255,255,.35)'; gx.lineWidth = DPR; gx.setLineDash([4*DPR,4*DPR]);
+  gx.beginPath(); gx.moveTo(brush.x*DPR,brush.y*DPR); gx.lineTo(cursor.x*DPR,cursor.y*DPR); gx.stroke();
+  gx.setLineDash([]); gx.beginPath(); gx.arc(cursor.x*DPR,cursor.y*DPR,3*DPR,0,7); gx.stroke();
+}
+
+/* ================= render loop ================= */
+let mx=.5, my=.5, tmx=.5, tmy=.5;
+addEventListener('pointermove', e => { tmx = e.clientX/innerWidth; tmy = 1-e.clientY/innerHeight; });
 function frame(t){
-  flushStamps();
+  if (needRebuild) rebuild();
+  if (cur && tailDirty) drawTail();
+  if (cur) drawGuide();
   mx += (tmx-mx)*.06; my += (tmy-my)*.06;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0,0,W,H);
-  gl.useProgram(mainP);
-  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tgt.t);
-  gl.uniform1i(U(mainP,'hmap'),0);
-  gl.uniform2f(U(mainP,'res'),W,H); gl.uniform2f(U(mainP,'mouse'),mx,my);
-  gl.uniform1f(U(mainP,'time'),t/1000); gl.uniform1f(U(mainP,'mode'),mode);
-  gl.uniform1f(U(mainP,'scale'),REF);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H); gl.disable(gl.BLEND);
+  gl.useProgram(showP); bindLayers(showP);
+  const u = showP.u;
+  gl.uniform2f(u('res'),W,H); gl.uniform2f(u('mouse'),mx,my);
+  gl.uniform1f(u('time'),t/1000); gl.uniform1f(u('mode'),S.mode);
+  gl.uniform1f(u('scale'),REF*DPR); gl.uniform1f(u('dpr'),DPR);
+  gl.uniform1f(u('k'),kNorm()); gl.uniform1f(u('wear'),S.wear/100);
   drawFull();
   requestAnimationFrame(frame);
 }
 
-// ---------- UI ----------
+/* ================= UI ================= */
+const $ = id => document.getElementById(id);
+const fmt = {size:v=>v+' px', smooth:v=>v+'%', tin:v=>v?v+' px':'Off', tout:v=>v?v+' px':'Off', prof:v=>v+'%', merge:v=>v+'%', wear:v=>v+'%'};
+function sync(){ for (const k in fmt){ $(k).value = S[k]; $('v-'+k).textContent = fmt[k](S[k]); } }
+for (const k in fmt) $(k).addEventListener('input', e => {
+  S[k] = +e.target.value; $('v-'+k).textContent = fmt[k](S[k]);
+  if (k==='prof' || k==='merge') needRebuild = true;   // these reshape every stroke
+});
+const presetBtns = [...document.querySelectorAll('[data-p]')];
+presetBtns.forEach(b => b.onclick = () => {
+  S.preset = b.dataset.p; [S.tin, S.tout] = PRESETS[S.preset];
+  presetBtns.forEach(x => x.classList.toggle('on', x===b)); sync();
+});
 const modeBtns = [...document.querySelectorAll('[data-m]')];
-function setMode(m){ mode=m; modeBtns.forEach(b=>b.classList.toggle('on', +b.dataset.m===m)); }
+function setMode(m){ S.mode=m; modeBtns.forEach(b=>b.classList.toggle('on', +b.dataset.m===m)); }
 modeBtns.forEach(b => b.onclick = () => setMode(+b.dataset.m));
-function clear(){ gl.bindFramebuffer(gl.FRAMEBUFFER,tgt.f); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); }
+$('toggle').onclick = () => { const p=$('panel'); p.hidden=!p.hidden; $('toggle').classList.toggle('on', !p.hidden); };
+function undo(){ if (history.length){ history.pop(); needRebuild = true; } }
+function clear(){ history.length = 0; needRebuild = true; }
 function save(){ const a=document.createElement('a'); a.download='chrome-brush.png'; a.href=cv.toDataURL('image/png'); a.click(); }
-document.getElementById('clear').onclick = clear;
-document.getElementById('save').onclick = save;
+$('undo').onclick = undo; $('clear').onclick = clear;
+const saveBtn = $('save'); if (saveBtn) saveBtn.onclick = save;
 addEventListener('keydown', e => {
-  if (e.key>='1'&&e.key<='4') setMode(+e.key-1);
+  if (e.target.tagName === 'INPUT') return;
+  if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){ e.preventDefault(); undo(); }
+  else if (e.key>='1'&&e.key<='4') setMode(+e.key-1);
   else if (e.key==='c') clear();
-  else if (e.key==='s') save();
-  else if (e.key==='[') { size=Math.max(6,size-4); sizeEl.value=size; }
-  else if (e.key===']') { size=Math.min(80,size+4); sizeEl.value=size; }
+  else if (e.key==='s' && saveBtn) save();
+  else if (e.key==='[') { S.size=Math.max(6,S.size-4); sync(); }
+  else if (e.key===']') { S.size=Math.min(80,S.size+4); sync(); }
 });
 addEventListener('resize', resize);
-resize(); requestAnimationFrame(frame);
+sync(); resize(); requestAnimationFrame(frame);
 })();
 </script>
 </body>

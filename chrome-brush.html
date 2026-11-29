@@ -12,6 +12,8 @@ html,body{height:100%;background:var(--bg);color:var(--ink);font:13px/1.3 ui-san
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 #gl{cursor:crosshair}
 #gl.moving{cursor:move}
+#gl.panning{cursor:grab}
+#gl.cropping{cursor:crosshair}
 .drop{position:fixed;inset:0;border:2px dashed rgba(255,255,255,.35);border-radius:18px;margin:10px;display:grid;place-items:center;color:var(--ink);font-size:14px;letter-spacing:.06em;text-transform:uppercase;background:rgba(10,10,11,.55);pointer-events:none}
 .btnrow{display:flex;flex-wrap:wrap;gap:4px}
 .btnrow button{padding:6px 9px;font-size:12px;border:1px solid var(--line)}
@@ -46,7 +48,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
 <body>
 <canvas id="gl"></canvas>
 <canvas id="guide"></canvas>
-<div class="hint" id="hint">Draw anywhere · drop an image to trace · M move · 1–4 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
+<div class="hint" id="hint">Draw anywhere · scroll to zoom · space-drag to pan · drop an image to trace · M move · 1–4 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
 
 <div class="panel glass" id="panel">
   <div class="group">
@@ -94,7 +96,9 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
     </div>
     <input id="file" type="file" accept="image/*" hidden>
     <div class="row"><div class="top"><span>Opacity</span><span id="v-refop"></span></div><input id="refop" type="range" min="0" max="100" value="35"></div>
-    <p class="note">Drop an image anywhere on the canvas. Turn on Move to drag it, scroll or pinch to resize. It never appears in saved PNGs.</p>
+    <div class="row"><div class="top"><span>Image size</span><span id="v-refsize">–</span></div><input id="refsize" type="range" min="5" max="400" value="100" disabled></div>
+    <div class="btnrow"><button id="crop" disabled>Crop</button><button id="uncrop" disabled>Reset crop</button></div>
+    <p class="note">Drop an image anywhere on the canvas. Turn on Move to drag it, scroll or pinch to resize. In Crop, drag the edges or corners to trim it. It never appears in saved PNGs.</p>
   </div>
 </div>
 
@@ -105,6 +109,11 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
   <button data-m="3">Liquid</button>
   <span class="sep"></span>
   <button id="move" title="Move image or symmetry centre (M)">Move</button>
+  <span class="sep"></span>
+  <button id="zout" title="Zoom out (-)">−</button>
+  <button id="zreset" title="Reset zoom (0)" style="min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums">100%</button>
+  <button id="zin" title="Zoom in (+)">+</button>
+  <span class="sep"></span>
   <button id="toggle" class="on">Settings</button>
   <button id="undo">Undo</button>
   <button id="clear">Clear</button>
@@ -189,7 +198,8 @@ varying vec2 uv;
 uniform sampler2D m, s, t;
 uniform vec2 res, mouse;
 uniform float time, mode, scale, dpr, k, wear;
-uniform sampler2D ref; uniform vec4 refBox; uniform float refOp;   // refBox: x,y,w,h in css px (top-left origin)
+uniform sampler2D ref; uniform vec4 refBox; uniform float refOp; uniform vec4 refCrop; uniform float cropping;
+uniform vec3 view;   // zoom, pan x, pan y (css px)   // refBox: x,y,w,h in css px (top-left origin)
 ${SMAX}
 float H(vec2 q){ return smax(texture2D(m,q).r, max(texture2D(s,q).r, texture2D(t,q).r), k); }
 vec3 hue(float x){ return .5+.5*cos(6.2832*(x+vec3(0.,.33,.67))); }
@@ -234,7 +244,7 @@ void main(){
   vec2 px=1./res;
   float h=H(q);
   float hpx=h*scale;                                    // signed distance-ish, device px
-  vec2 p=gl_FragCoord.xy/dpr;                           // css px, for wear patterns
+  vec2 p=(vec2(gl_FragCoord.x, res.y-gl_FragCoord.y)/dpr - view.yz)/view.x;   // world px: wear sticks to the metal when zooming
 
   vec3 bgc; {
     vec2 c=(uv-.5)*res/res.y;
@@ -249,7 +259,9 @@ void main(){
       vec2 l=(cp-refBox.xy)/refBox.zw;
       if (l.x>=0.&&l.y>=0.&&l.x<=1.&&l.y<=1.){
         vec4 im=texture2D(ref,l);
-        bgc=mix(bgc, im.rgb, im.a*refOp*(1.-.6*smoothstep(0.,1.5,sh)));
+        bool inC = l.x>=refCrop.x && l.y>=refCrop.y && l.x<=refCrop.z && l.y<=refCrop.w;
+        float a = inC ? 1. : (cropping>.5 ? .25 : 0.);
+        bgc=mix(bgc, im.rgb, a*im.a*refOp*(1.-.6*smoothstep(0.,1.5,sh)));
       }
     }
   }
@@ -325,13 +337,18 @@ function fill(tg){
 
 /* ================= state ================= */
 let W=0, H=0, DPR=1;
+// View: screen = world*z + (x,y). Strokes, image and symmetry live in world (css px) coordinates;
+// the height maps are re-rendered at screen resolution whenever the view changes, so zoom stays sharp.
+const V = {z:1, x:0, y:0};
+const toW = (sx,sy) => ({x:(sx-V.x)/V.z, y:(sy-V.y)/V.z});
+const toS = (wx,wy) => ({x:wx*V.z+V.x, y:wy*V.z+V.y});
 let mainA, mainB, layS, layT;          // committed strokes (ping-pong), live stroke frozen part, live tail
 const history = [];                    // finished strokes, css px: {pts:[{x,y,s,w}], tin, tout}
 let cur = null, frozen = 0, tailDirty = false, needRebuild = false;
 
 const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:35, mode:0};
 const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], pen:[20,30]};
-const kNorm = () => S.merge/100*1.6;                       // smooth-max radius, in REF units
+const kNorm = () => S.merge/100*1.6*V.z;                   // smooth-max radius, in REF units (scales with zoom)
 const profExp = () => 2 - S.prof/100*1.25;                // 2 = round ... 0.75 = sharp ridge
 
 function resize(){
@@ -352,17 +369,17 @@ function cr(a,b,c,d,t){       // Catmull-Rom: smooth curve through the recorded 
 }
 // push capsules for path segments [from, to) of stroke st into out (device px)
 function segs(st, from, to, total, out){
-  const P = st.pts, n = P.length, D = DPR;
-  if (n === 1){ const p=P[0], r=p.w*D*((st.tin||st.tout)?.35:1); out.push(p.x*D,p.y*D,r,p.x*D,p.y*D,r); return; }
+  const P = st.pts, n = P.length, D = DPR*V.z, ox = V.x*DPR, oy = V.y*DPR;
+  if (n === 1){ const p=P[0], r=p.w*D*((st.tin||st.tout)?.35:1); out.push(p.x*D+ox,p.y*D+oy,r,p.x*D+ox,p.y*D+oy,r); return; }
   for (let i=from; i<to; i++){
     const p0=P[Math.max(0,i-1)], p1=P[i], p2=P[i+1], p3=P[Math.min(n-1,i+2)];
-    const m = Math.max(1, Math.ceil(Math.hypot(p2.x-p1.x,p2.y-p1.y)/3));
+    const m = Math.max(1, Math.ceil(Math.hypot(p2.x-p1.x,p2.y-p1.y)*V.z/1.5));   // ~1.5 screen px pieces at any zoom
     let lx, ly, lr;
     for (let j=0; j<=m; j++){
       const t=j/m, [x,y]=cr(p0,p1,p2,p3,t), s=p1.s+(p2.s-p1.s)*t, w=p1.w+(p2.w-p1.w)*t;
       const r = w*D*(st.tin>0?taperF(s/st.tin):1)*(st.tout>0?taperF((total-s)/st.tout):1);
-      if (j>0) out.push(lx,ly,lr,x*D,y*D,r);
-      lx=x*D; ly=y*D; lr=r;
+      if (j>0) out.push(lx,ly,lr,x*D+ox,y*D+oy,r);
+      lx=x*D+ox; ly=y*D+oy; lr=r;
     }
   }
 }
@@ -406,7 +423,7 @@ function commit(){            // main = smoothmax(main, live stroke)
 }
 // Symmetry: every capsule of a stroke is copied through the stroke's own transforms.
 function symXforms(sym){
-  const cx=sym.cx*DPR, cy=sym.cy*DPR, f=[];
+  const cs=toS(sym.cx,sym.cy), cx=cs.x*DPR, cy=cs.y*DPR, f=[];
   const id=(x,y)=>[x,y], fx=(x,y)=>[2*cx-x,y], fy=(x,y)=>[x,2*cy-y], fxy=(x,y)=>[2*cx-x,2*cy-y];
   if (sym.mode==='x') return [id,fx];
   if (sym.mode==='y') return [id,fy];
@@ -449,14 +466,14 @@ function presetFactor(ev, dx, dy, dt){
   }
 }
 function addPoint(ev){
-  cursor = {x:ev.clientX, y:ev.clientY};
+  cursor = toW(ev.clientX, ev.clientY);
   // Smoothing = "pulled string": the brush only moves when the cursor pulls the string tight.
-  const L = S.smooth/100*70;
+  const L = S.smooth/100*70/V.z;
   const dx = cursor.x-brush.x, dy = cursor.y-brush.y, d = Math.hypot(dx,dy);
   if (d > L){ const k=(d-L)/d; brush.x += dx*k; brush.y += dy*k; }
   const P = cur.pts, last = P[P.length-1];
   const mx = brush.x-last.x, my = brush.y-last.y, md = Math.hypot(mx,my);
-  if (md < 1.5) return;
+  if (md < 1.5/V.z) return;
   const now = ev.timeStamp || performance.now();
   wf += (presetFactor(ev, mx, my, now-lastT) - wf)*.25;
   lastT = now;
@@ -468,23 +485,26 @@ function addPoint(ev){
   tailDirty = true;
 }
 cv.addEventListener('pointerdown', e => {
-  if (e.button > 0) return;
+  if (e.button > 1) return;
   cv.setPointerCapture(e.pointerId);
   hint.style.opacity = 0;
-  if (moveMode){ moveDown(e); return; }
-  brush = {x:e.clientX, y:e.clientY}; cursor = {...brush};
+  if (viewDown(e)) return;
+  if (moveMode || cropMode){ moveDown(e); return; }
+  brush = toW(e.clientX, e.clientY); cursor = {...brush};
   wf = S.preset==='pen' ? presetFactor(e,1,0,16) : 1; lastT = e.timeStamp || performance.now();
   cur = {pts:[{x:brush.x, y:brush.y, s:0, w:S.size*wf}], tin:S.tin, tout:S.tout};
   frozen = 0; tailDirty = true;
 });
 cv.addEventListener('pointermove', e => {
-  if (moveMode){ moveMove(e); return; }
+  if (viewMove(e)) return;
+  if (moveMode || cropMode){ moveMove(e); return; }
   if (!cur) return;
   for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) addPoint(ev);
   if (!e.getCoalescedEvents || !e.getCoalescedEvents().length) addPoint(e);
 });
 function finish(e){
   if (e && pointers.has(e.pointerId)){ pointers.delete(e.pointerId); drag=null; pinch=null; }
+  if (e && viewUp(e)) return;
   if (!cur) return;
   drawTail(); commit(); history.push(cur); cur = null; brush = null;
 }
@@ -499,10 +519,12 @@ function drawTail(){
 function drawGuide(){
   gx.clearRect(0,0,W,H);
   drawSymGuide();
+  drawCropGuide();
   if (!cur || S.smooth === 0) return;
   gx.strokeStyle = 'rgba(255,255,255,.35)'; gx.lineWidth = DPR; gx.setLineDash([4*DPR,4*DPR]);
-  gx.beginPath(); gx.moveTo(brush.x*DPR,brush.y*DPR); gx.lineTo(cursor.x*DPR,cursor.y*DPR); gx.stroke();
-  gx.setLineDash([]); gx.beginPath(); gx.arc(cursor.x*DPR,cursor.y*DPR,3*DPR,0,7); gx.stroke();
+  const b = toS(brush.x,brush.y), c = toS(cursor.x,cursor.y);
+  gx.beginPath(); gx.moveTo(b.x*DPR,b.y*DPR); gx.lineTo(c.x*DPR,c.y*DPR); gx.stroke();
+  gx.setLineDash([]); gx.beginPath(); gx.arc(c.x*DPR,c.y*DPR,3*DPR,0,7); gx.stroke();
 }
 
 /* ================= render loop ================= */
@@ -521,7 +543,11 @@ function render(t){
   gl.uniform1f(u('scale'),REF*DPR); gl.uniform1f(u('dpr'),DPR);
   gl.uniform1f(u('k'),kNorm()); gl.uniform1f(u('wear'),S.wear/100);
   gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, refTex); gl.uniform1i(u('ref'),3);
-  gl.uniform4f(u('refBox'), ref.x, ref.y, ref.w*ref.s, ref.h*ref.s);
+  const rs = toS(ref.x, ref.y);
+  gl.uniform4f(u('refBox'), rs.x, rs.y, ref.w*ref.s*V.z, ref.h*ref.s*V.z);
+  gl.uniform4f(u('refCrop'), ref.crop[0], ref.crop[1], ref.crop[2], ref.crop[3]);
+  gl.uniform1f(u('cropping'), cropMode ? 1 : 0);
+  gl.uniform3f(u('view'), V.z, V.x, V.y);
   gl.uniform1f(u('refOp'), ref.img && !hideRef ? S.refop/100 : 0);
   drawFull();
 }
@@ -559,13 +585,16 @@ addEventListener('keydown', e => {
   else if (e.key>='1'&&e.key<='4') setMode(+e.key-1);
   else if (e.key==='c') clear();
   else if (e.key==='m') setMove(!moveMode);
+  else if (e.key==='=' || e.key==='+') zoomAt(V.z*1.25, innerWidth/2, innerHeight/2);
+  else if (e.key==='-') zoomAt(V.z/1.25, innerWidth/2, innerHeight/2);
+  else if (e.key==='0') { V.x = 0; V.y = 0; zoomAt(1, 0, 0); }
   else if (e.key==='s' && saveBtn) save();
   else if (e.key==='[') { S.size=Math.max(6,S.size-4); sync(); }
   else if (e.key===']') { S.size=Math.min(80,S.size+4); sync(); }
 });
 /* ---------- symmetry UI ---------- */
 S.sym = {mode:'off', n:8, mirror:false, cx:null, cy:null};
-const symCenter = () => ({x: S.sym.cx ?? innerWidth/2, y: S.sym.cy ?? innerHeight/2});
+const symCenter = () => S.sym.cx != null ? {x:S.sym.cx, y:S.sym.cy} : toW(innerWidth/2, innerHeight/2);
 const symBtns = [...document.querySelectorAll('[data-s]')];
 symBtns.forEach(b => b.onclick = () => {
   S.sym.mode = b.dataset.s; symBtns.forEach(x => x.classList.toggle('on', x===b));
@@ -578,7 +607,7 @@ $('kale').onclick = () => { S.sym.mirror = !S.sym.mirror; $('kale').classList.to
 cv.addEventListener('pointerdown', () => { if (cur && !cur.sym){ const c=symCenter(); cur.sym = {...S.sym, cx:c.x, cy:c.y}; } });
 function drawSymGuide(){
   if (S.sym.mode === 'off') return;
-  const c = symCenter(), cx=c.x*DPR, cy=c.y*DPR, R = Math.hypot(W,H);
+  const c = toS(symCenter().x, symCenter().y), cx=c.x*DPR, cy=c.y*DPR, R = Math.hypot(W,H);
   gx.save(); gx.strokeStyle='rgba(255,255,255,.12)'; gx.lineWidth=DPR; gx.setLineDash([6*DPR,6*DPR]);
   gx.beginPath();
   const line = a => { gx.moveTo(cx,cy); gx.lineTo(cx+Math.cos(a)*R, cy+Math.sin(a)*R); };
@@ -592,7 +621,7 @@ function drawSymGuide(){
 }
 
 /* ---------- reference image ---------- */
-const ref = {img:null, x:0, y:0, w:1, h:1, s:1, locked:false};
+const ref = {img:null, x:0, y:0, w:1, h:1, s:1, locked:false, crop:[0,0,1,1]};
 const refTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, refTex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
 for (const [a,b] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,a,b);
@@ -611,15 +640,18 @@ function loadImage(file){
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);
     ref.img = c; ref.w = c.width; ref.h = c.height;
-    ref.s = Math.min(innerWidth*.7/ref.w, innerHeight*.7/ref.h);
-    ref.x = (innerWidth - ref.w*ref.s)/2; ref.y = (innerHeight - ref.h*ref.s)/2;
-    ref.locked = false; refButtons(); URL.revokeObjectURL(url);
+    ref.s = Math.min(innerWidth*.7/ref.w, innerHeight*.7/ref.h)/V.z;
+    const c0 = toW(innerWidth/2, innerHeight/2);
+    ref.x = c0.x - ref.w*ref.s/2; ref.y = c0.y - ref.h*ref.s/2;
+    ref.crop = [0,0,1,1]; ref.locked = false; refButtons(); URL.revokeObjectURL(url);
     hint.style.opacity = 0;
   };
   img.src = url;
 }
 function refButtons(){
-  $('lock').disabled = $('remove').disabled = !ref.img;
+  $('lock').disabled = $('remove').disabled = $('crop').disabled = $('uncrop').disabled = $('refsize').disabled = !ref.img;
+  if (!ref.img && cropMode) setCrop(false);
+  refSync();
   $('lock').textContent = ref.locked ? 'Unlock' : 'Lock';
   $('lock').classList.toggle('on', ref.locked);
 }
@@ -627,6 +659,41 @@ $('pick').onclick = () => $('file').click();
 $('file').onchange = e => { loadImage(e.target.files[0]); e.target.value=''; };
 $('lock').onclick = () => { ref.locked = !ref.locked; refButtons(); };
 $('remove').onclick = () => { ref.img = null; refButtons(); };
+function refSync(){
+  const pct = Math.round(ref.s*100);
+  $('refsize').value = Math.min(400, Math.max(5, pct));
+  $('v-refsize').textContent = ref.img ? pct+'%' : '–';
+}
+function scaleRef(k, ax, ay){       // scale image by k around world point (ax, ay)
+  ref.x = ax-(ax-ref.x)*k; ref.y = ay-(ay-ref.y)*k; ref.s *= k; refSync();
+}
+$('refsize').oninput = e => {        // percent of the image's own pixel size, scaled about its centre
+  if (!ref.img || ref.locked) { refSync(); return; }
+  scaleRef((+e.target.value/100)/ref.s, ref.x+ref.w*ref.s/2, ref.y+ref.h*ref.s/2);
+};
+let cropMode = false;
+function setCrop(on){
+  cropMode = on; $('crop').classList.toggle('on', on); cv.classList.toggle('cropping', on);
+  if (on && moveMode) setMove(false);
+}
+$('crop').onclick = () => setCrop(!cropMode);
+$('uncrop').onclick = () => { ref.crop = [0,0,1,1]; };
+function cropRectS(){               // crop rectangle in screen css px
+  const a = toS(ref.x+ref.crop[0]*ref.w*ref.s, ref.y+ref.crop[1]*ref.h*ref.s);
+  const b = toS(ref.x+ref.crop[2]*ref.w*ref.s, ref.y+ref.crop[3]*ref.h*ref.s);
+  return {x0:a.x, y0:a.y, x1:b.x, y1:b.y};
+}
+function drawCropGuide(){
+  if (!cropMode || !ref.img) return;
+  const r = cropRectS(), D = DPR;
+  gx.save(); gx.strokeStyle='rgba(255,255,255,.85)'; gx.lineWidth=1.5*D;
+  gx.strokeRect(r.x0*D, r.y0*D, (r.x1-r.x0)*D, (r.y1-r.y0)*D);
+  gx.fillStyle='#fff';
+  const mx=(r.x0+r.x1)/2, my=(r.y0+r.y1)/2;
+  for (const [x,y] of [[r.x0,r.y0],[mx,r.y0],[r.x1,r.y0],[r.x1,my],[r.x1,r.y1],[mx,r.y1],[r.x0,r.y1],[r.x0,my]])
+    gx.fillRect((x-4)*D,(y-4)*D,8*D,8*D);
+  gx.restore();
+}
 let dropEl = null;
 addEventListener('dragover', e => { e.preventDefault(); if (!dropEl){ document.body.insertAdjacentHTML('beforeend','<div class="drop" id="dropzone">Drop image to trace</div>'); dropEl=$('dropzone'); } });
 const dropOff = () => { if (dropEl){ dropEl.remove(); dropEl=null; } };
@@ -636,35 +703,98 @@ addEventListener('drop', e => { e.preventDefault(); dropOff(); loadImage(e.dataT
 /* ---------- move mode: drag image / symmetry centre, wheel or pinch to scale ---------- */
 let moveMode = false, drag = null, pinch = null;
 const pointers = new Map();
-function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); }
+function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); if (on && cropMode) setCrop(false); }
 $('move').onclick = () => setMove(!moveMode);
 function moveDown(e){
   pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if (pointers.size === 2 && ref.img && !ref.locked){
-    const [a,b] = [...pointers.values()];
-    pinch = {d:Math.hypot(a.x-b.x,a.y-b.y), s:ref.s, mx:(a.x+b.x)/2, my:(a.y+b.y)/2, x:ref.x, y:ref.y}; drag = null; return;
+    const [a,b] = [...pointers.values()], m = toW((a.x+b.x)/2, (a.y+b.y)/2);
+    pinch = {d:Math.hypot(a.x-b.x,a.y-b.y), s:ref.s, mx:m.x, my:m.y, x:ref.x, y:ref.y}; drag = null; return;
   }
-  const c = symCenter();
+  const w = toW(e.clientX, e.clientY);
+  if (cropMode){
+    if (!ref.img || ref.locked) return;
+    const r = cropRectS(), t = 12, X = e.clientX, Y = e.clientY;
+    const inY = Y > r.y0-t && Y < r.y1+t, inX = X > r.x0-t && X < r.x1+t;
+    const ed = {l: inY && Math.abs(X-r.x0)<t, r: inY && Math.abs(X-r.x1)<t, t: inX && Math.abs(Y-r.y0)<t, b: inX && Math.abs(Y-r.y1)<t};
+    if (ed.l||ed.r||ed.t||ed.b) drag = {what:'crop', ed};
+    else drag = {what:'image', ox:w.x-ref.x, oy:w.y-ref.y};
+    return;
+  }
+  const c = toS(symCenter().x, symCenter().y);
   if (S.sym.mode!=='off' && Math.hypot(e.clientX-c.x, e.clientY-c.y) < 24) drag = {what:'center'};
-  else if (ref.img && !ref.locked) drag = {what:'image', ox:e.clientX-ref.x, oy:e.clientY-ref.y};
+  else if (ref.img && !ref.locked) drag = {what:'image', ox:w.x-ref.x, oy:w.y-ref.y};
 }
 function moveMove(e){
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if (pinch && pointers.size === 2){
     const [a,b] = [...pointers.values()], k = Math.hypot(a.x-b.x,a.y-b.y)/pinch.d;
-    ref.s = pinch.s*k; ref.x = pinch.mx-(pinch.mx-pinch.x)*k; ref.y = pinch.my-(pinch.my-pinch.y)*k; return;
+    ref.s = pinch.s*k; ref.x = pinch.mx-(pinch.mx-pinch.x)*k; ref.y = pinch.my-(pinch.my-pinch.y)*k; refSync(); return;
   }
   if (!drag) return;
-  if (drag.what==='center'){ S.sym.cx = e.clientX; S.sym.cy = e.clientY; }
-  else { ref.x = e.clientX-drag.ox; ref.y = e.clientY-drag.oy; }
+  const w = toW(e.clientX, e.clientY);
+  if (drag.what==='center'){ S.sym.cx = w.x; S.sym.cy = w.y; }
+  else if (drag.what==='crop'){
+    const u = (w.x-ref.x)/(ref.w*ref.s), v = (w.y-ref.y)/(ref.h*ref.s), c = ref.crop, m = .02;
+    const cl = (x,a,b) => Math.min(b, Math.max(a, x));
+    if (drag.ed.l) c[0] = cl(u, 0, c[2]-m);
+    if (drag.ed.r) c[2] = cl(u, c[0]+m, 1);
+    if (drag.ed.t) c[1] = cl(v, 0, c[3]-m);
+    if (drag.ed.b) c[3] = cl(v, c[1]+m, 1);
+  }
+  else { ref.x = w.x-drag.ox; ref.y = w.y-drag.oy; }
 }
 cv.addEventListener('wheel', e => {
-  if (!moveMode || !ref.img || ref.locked) return;
   e.preventDefault();
-  const k = Math.exp(-e.deltaY*.0015);
-  ref.x = e.clientX-(e.clientX-ref.x)*k; ref.y = e.clientY-(e.clientY-ref.y)*k; ref.s *= k;
+  const k = Math.exp(-e.deltaY*(e.ctrlKey ? .01 : .0015));     // ctrlKey = trackpad pinch
+  if (moveMode && ref.img && !ref.locked){ const w = toW(e.clientX,e.clientY); scaleRef(k, w.x, w.y); }
+  else zoomAt(V.z*k, e.clientX, e.clientY);
 }, {passive:false});
+
+/* ---------- canvas zoom & pan ---------- */
+function zoomAt(z, sx, sy){
+  z = Math.min(8, Math.max(.25, z));
+  V.x = sx-(sx-V.x)*(z/V.z); V.y = sy-(sy-V.y)*(z/V.z); V.z = z;
+  $('zreset').textContent = Math.round(z*100)+'%';
+  needRebuild = true;
+}
+$('zin').onclick  = () => zoomAt(V.z*1.25, innerWidth/2, innerHeight/2);
+$('zout').onclick = () => zoomAt(V.z/1.25, innerWidth/2, innerHeight/2);
+$('zreset').onclick = () => { V.x = 0; V.y = 0; zoomAt(1, 0, 0); };
+let spaceDown = false, pan = null, vpinch = null;
+const touches = new Map();
+addEventListener('keydown', e => { if (e.code==='Space' && e.target.tagName!=='INPUT' && e.target.tagName!=='BUTTON'){ e.preventDefault(); spaceDown = true; cv.classList.add('panning'); } });
+addEventListener('keyup',   e => { if (e.code==='Space'){ spaceDown = false; cv.classList.remove('panning'); } });
+// returns true when the pointer is used for panning / pinch-zooming the canvas
+function viewDown(e){
+  if (e.pointerType === 'touch') touches.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (touches.size === 2 && !moveMode && !cropMode){
+    if (cur){ cur = null; brush = null; fill(layS); fill(layT); }  // second finger: cancel the stroke, start pinch
+    const [a,b] = [...touches.values()];
+    vpinch = {d:Math.hypot(a.x-b.x,a.y-b.y), z:V.z, mx:(a.x+b.x)/2, my:(a.y+b.y)/2, vx:V.x, vy:V.y};
+    return true;
+  }
+  if (spaceDown || e.button === 1){ pan = {id:e.pointerId, sx:e.clientX, sy:e.clientY, vx:V.x, vy:V.y}; return true; }
+  return false;
+}
+function viewMove(e){
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (vpinch && touches.size === 2){
+    const [a,b] = [...touches.values()], z = Math.min(8, Math.max(.25, vpinch.z*Math.hypot(a.x-b.x,a.y-b.y)/vpinch.d));
+    const mx = (a.x+b.x)/2, my = (a.y+b.y)/2;
+    V.z = z; V.x = mx-(vpinch.mx-vpinch.vx)*(z/vpinch.z); V.y = my-(vpinch.my-vpinch.vy)*(z/vpinch.z);
+    $('zreset').textContent = Math.round(z*100)+'%'; needRebuild = true; return true;
+  }
+  if (pan && pan.id === e.pointerId){ V.x = pan.vx+e.clientX-pan.sx; V.y = pan.vy+e.clientY-pan.sy; needRebuild = true; return true; }
+  return !!vpinch;
+}
+function viewUp(e){
+  touches.delete(e.pointerId);
+  if (pan && pan.id === e.pointerId){ pan = null; return true; }
+  if (vpinch){ if (touches.size < 2) vpinch = null; return true; }
+  return false;
+}
 
 addEventListener('resize', resize);
 sync(); resize(); requestAnimationFrame(frame);

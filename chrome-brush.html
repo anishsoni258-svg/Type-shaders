@@ -62,7 +62,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
 <body>
 <canvas id="gl"></canvas>
 <canvas id="guide"></canvas>
-<div class="hint" id="hint">Draw anywhere · scroll to zoom · space-drag to pan · drop an image to trace · M move · E edit anchors · 1–5 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
+<div class="hint" id="hint">Draw anywhere · scroll to zoom · space-drag to pan · drop an image to trace · U shapes · M move · E edit anchors · 1–5 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
 
 <div class="panel glass" id="panel">
   <div class="group">
@@ -81,6 +81,17 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
     <div class="row"><div class="top"><span>Smoothing</span><span id="v-smooth"></span></div><input id="smooth" type="range" min="0" max="100" value="40"></div>
     <div class="row"><div class="top"><span>Taper start</span><span id="v-tin"></span></div><input id="tin" type="range" min="0" max="400" value="140"></div>
     <div class="row"><div class="top"><span>Taper end</span><span id="v-tout"></span></div><input id="tout" type="range" min="0" max="400" value="180"></div>
+  </div>
+  <div class="group">
+    <h3>Shapes</h3>
+    <div class="chips" id="shapes">
+      <button data-sh="line">Line</button><button data-sh="rect" class="on">Rectangle</button><button data-sh="ellipse">Ellipse</button>
+      <button data-sh="polygon">Polygon</button><button data-sh="star">Star</button>
+    </div>
+    <div class="row" id="row-sides" hidden><div class="top"><span id="l-sides">Sides</span><span id="v-sides"></span></div><input id="sides" type="range" min="3" max="12" value="5"></div>
+    <div class="row" id="row-depth" hidden><div class="top"><span>Inner radius</span><span id="v-depth"></span></div><input id="depth" type="range" min="15" max="90" value="45"><div class="ends"><span>Spiky</span><span>Blunt</span></div></div>
+    <div class="row" id="row-round"><div class="top"><span>Corner roundness</span><span id="v-round"></span></div><input id="round" type="range" min="0" max="100" value="0"></div>
+    <p class="note">Turn on Shape (U) and drag on the canvas. Shift keeps proportions or snaps lines to 45°, Alt draws from the centre. Shapes use the current size, material and symmetry, and Edit gives them anchors. Lines use the taper settings.</p>
   </div>
   <div class="group">
     <h3>Metal</h3>
@@ -164,6 +175,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
   <button data-m="3">Liquid</button>
   <button data-m="4">Stone</button>
   <span class="sep"></span>
+  <button id="shape" title="Draw shapes (U)">Shape</button>
   <button id="edit" title="Edit stroke anchor points (E)">Edit</button>
   <button id="move" title="Move image or symmetry centre (M)">Move</button>
   <span class="sep"></span>
@@ -572,6 +584,7 @@ function rebuild(){            // redraw every stroke: used by undo, clear, resi
   fill(mainA); fill(layS); fill(layT);
   for (const st of history){ drawSegs(layS, strokeAll(st)); commit(); }
   if (cur){ frozen = 0; tailDirty = true; }
+  if (shp) shpDirty = true;
   needRebuild = false;
 }
 
@@ -611,6 +624,7 @@ cv.addEventListener('pointerdown', e => {
   if (viewDown(e)) return;
   if (editMode){ editDown(e); return; }
   if (moveMode || cropMode){ moveDown(e); return; }
+  if (shapeMode){ shapeDown(e); return; }
   brush = toW(e.clientX, e.clientY); cursor = {...brush};
   wf = S.preset==='pen' ? presetFactor(e,1,0,16) : 1; lastT = e.timeStamp || performance.now();
   cur = {pts:[{x:brush.x, y:brush.y, s:0, w:S.size*wf}], tin:S.tin, tout:S.tout};
@@ -620,6 +634,7 @@ cv.addEventListener('pointermove', e => {
   if (viewMove(e)) return;
   if (editMode){ editMove(e); return; }
   if (moveMode || cropMode){ moveMove(e); return; }
+  if (shapeMode){ shapeMove(e); return; }
   if (!cur) return;
   for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) addPoint(ev);
   if (!e.getCoalescedEvents || !e.getCoalescedEvents().length) addPoint(e);
@@ -628,6 +643,7 @@ function finish(e){
   if (e && pointers.has(e.pointerId)){ pointers.delete(e.pointerId); drag=null; pinch=null; }
   if (e && viewUp(e)) return;
   if (edrag){ edrag = null; return; }
+  if (shp){ shapeUp(); return; }
   if (!cur) return;
   drawTail(); commit(); pushUndo(); history.push(cur); cur = null; brush = null;
 }
@@ -657,6 +673,7 @@ addEventListener('pointermove', e => { tmx = e.clientX/innerWidth; tmy = 1-e.cli
 function render(t){
   if (needRebuild) rebuild();
   if (cur && tailDirty) drawTail();
+  if (shp && shpDirty) drawShape();
   drawGuide();
   mx += (tmx-mx)*.06; my += (tmy-my)*.06;
   gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H); gl.disable(gl.BLEND);
@@ -700,7 +717,7 @@ function sync(){ for (const k in fmt){ $(k).value = S[k]; $('v-'+k).textContent 
 for (const k in fmt) $(k).addEventListener('input', e => {
   S[k] = +e.target.value; $('v-'+k).textContent = fmt[k](S[k]);
   if (k==='prof' || k==='merge') needRebuild = true;   // these reshape every stroke
-  if (k==='detail' && editMode && sel && history[sel.i]){ makePath(history[sel.i]); sel.a = -1; }
+  if (k==='detail' && editMode && sel && history[sel.i] && !history[sel.i].shape){ makePath(history[sel.i]); sel.a = -1; }
 });
 $('detail').addEventListener('pointerdown', () => { if (editMode && sel) pushUndo(); });   // one undo step per slider drag
 const bgBtns = [...document.querySelectorAll('[data-bg]')];
@@ -844,6 +861,8 @@ addEventListener('keydown', e => {
   else if (e.key==='c') clear();
   else if (e.key==='m') setMove(!moveMode);
   else if (e.key==='e') setEdit(!editMode);
+  else if (e.key==='u') setShape(!shapeMode);
+  else if (shp && e.key==='Escape') { shp = null; fill(layT); }
   else if (editMode && (e.key==='Delete' || e.key==='Backspace')) { e.preventDefault(); e.shiftKey ? deleteStroke() : deleteAnchor(); }
   else if (editMode && e.key==='Escape') sel = null;
   else if (e.key==='=' || e.key==='+') zoomAt(V.z*1.25, innerWidth/2, innerHeight/2);
@@ -937,6 +956,7 @@ function setCrop(on){
   cropMode = on; $('crop').classList.toggle('on', on); cv.classList.toggle('cropping', on);
   if (on && moveMode) setMove(false);
   if (on && editMode) setEdit(false);
+  if (on && shapeMode) setShape(false);
 }
 $('crop').onclick = () => setCrop(!cropMode);
 $('uncrop').onclick = () => { ref.crop = [0,0,1,1]; };
@@ -965,7 +985,7 @@ addEventListener('drop', e => { e.preventDefault(); dropOff(); loadImage(e.dataT
 /* ---------- move mode: drag image / symmetry centre, wheel or pinch to scale ---------- */
 let moveMode = false, drag = null, pinch = null;
 const pointers = new Map();
-function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); if (on && cropMode) setCrop(false); if (on && editMode) setEdit(false); }
+function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); if (on && cropMode) setCrop(false); if (on && editMode) setEdit(false); if (on && shapeMode) setShape(false); }
 $('move').onclick = () => setMove(!moveMode);
 function moveDown(e){
   pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
@@ -1032,7 +1052,8 @@ addEventListener('keyup',   e => { if (e.code==='Space'){ spaceDown = false; cv.
 function viewDown(e){
   if (e.pointerType === 'touch') touches.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if (touches.size === 2 && !moveMode && !cropMode){
-    if (cur){ cur = null; brush = null; fill(layS); fill(layT); }  // second finger: cancel the stroke, start pinch
+    if (cur){ cur = null; brush = null; fill(layS); fill(layT); }
+    if (shp){ shp = null; fill(layT); }  // second finger: cancel the stroke, start pinch
     const [a,b] = [...touches.values()];
     vpinch = {d:Math.hypot(a.x-b.x,a.y-b.y), z:V.z, mx:(a.x+b.x)/2, my:(a.y+b.y)/2, vx:V.x, vy:V.y};
     return true;
@@ -1064,7 +1085,7 @@ function viewUp(e){
 let editMode = false, sel = null, edrag = null;   // sel = {i: stroke index, a: anchor index or -1}
 function setEdit(on){
   editMode = on; $('edit').classList.toggle('on', on); cv.classList.toggle('editing', on);
-  if (on){ if (moveMode) setMove(false); if (cropMode) setCrop(false); } else sel = null;
+  if (on){ if (moveMode) setMove(false); if (cropMode) setCrop(false); if (shapeMode) setShape(false); } else sel = null;
 }
 $('edit').onclick = () => setEdit(!editMode);
 
@@ -1155,8 +1176,9 @@ function pathPts(st){
   const A = st.path, out = [];
   let s = 0, lx = A[0].x, ly = A[0].y;
   out.push({x:lx, y:ly, s:0, w:A[0].w});
-  for (let i=0;i<A.length-1;i++){
-    const p=A[i], q=A[i+1];
+  const nseg = st.closed ? A.length : A.length-1;
+  for (let i=0;i<nseg;i++){
+    const p=A[i], q=A[(i+1)%A.length];
     const est = Math.hypot(p.ho.x-p.x,p.ho.y-p.y)+Math.hypot(q.hi.x-p.ho.x,q.hi.y-p.ho.y)+Math.hypot(q.x-q.hi.x,q.y-q.hi.y);
     const n = Math.max(2, Math.ceil(est/2));
     for (let j=1;j<=n;j++){
@@ -1177,20 +1199,26 @@ function hitStroke(w){
   }
   return -1;
 }
+const collapsed = (p, h) => Math.hypot(h.x-p.x, h.y-p.y)*V.z < 3;   // handle sitting on its anchor (sharp corner)
 function hitHandle(sx, sy){       // returns {a, h:'p'|'hi'|'ho'} in screen space
   if (!sel) return null;
-  const A = history[sel.i].path, near = (o) => { const p = toS(o.x,o.y); return Math.hypot(p.x-sx,p.y-sy) < 9; };
+  const st = history[sel.i], A = st.path, near = (o) => { const p = toS(o.x,o.y); return Math.hypot(p.x-sx,p.y-sy) < 9; };
   if (sel.a >= 0){
     const p = A[sel.a];
-    if (sel.a > 0 && near(p.hi)) return {a:sel.a, h:'hi'};
-    if (sel.a < A.length-1 && near(p.ho)) return {a:sel.a, h:'ho'};
+    if ((sel.a > 0 || st.closed) && !collapsed(p,p.hi) && near(p.hi)) return {a:sel.a, h:'hi'};
+    if ((sel.a < A.length-1 || st.closed) && !collapsed(p,p.ho) && near(p.ho)) return {a:sel.a, h:'ho'};
   }
   for (let i=0;i<A.length;i++) if (near(A[i])) return {a:i, h:'p'};
   return null;
 }
 function editDown(e){
   const w = toW(e.clientX, e.clientY), h = hitHandle(e.clientX, e.clientY);
-  if (h){ sel.a = h.a; edrag = {...h, alt:e.altKey, saved:false}; return; }
+  if (h){
+    sel.a = h.a;
+    // Alt-drag on an anchor pulls fresh symmetric handles out of it (turns a sharp corner into a curve)
+    edrag = h.h==='p' && e.altKey ? {a:h.a, h:'ho', pull:true, saved:false} : {...h, alt:e.altKey, saved:false};
+    return;
+  }
   const i = hitStroke(w);
   if (i < 0){ sel = null; return; }
   if (!history[i].path) makePath(history[i]);
@@ -1206,7 +1234,8 @@ function editMove(e){
   } else {
     const me = p[edrag.h], other = p[edrag.h==='hi' ? 'ho' : 'hi'];
     me.x = w.x; me.y = w.y;
-    if (!edrag.alt && !e.altKey){     // smooth anchor: opposite handle mirrors the direction, keeps its length
+    if (edrag.pull){ other.x = 2*p.x-me.x; other.y = 2*p.y-me.y; }
+    else if (!edrag.alt && !e.altKey){     // smooth anchor: opposite handle mirrors the direction, keeps its length
       const L = Math.hypot(other.x-p.x, other.y-p.y), d = Math.hypot(me.x-p.x, me.y-p.y) || 1;
       other.x = p.x-(me.x-p.x)/d*L; other.y = p.y-(me.y-p.y)/d*L;
     }
@@ -1216,7 +1245,7 @@ function editMove(e){
 function deleteAnchor(){
   if (!sel || sel.a < 0) return;
   const A = history[sel.i].path;
-  if (A.length <= 2) return deleteStroke();
+  if (A.length <= (history[sel.i].closed ? 3 : 2)) return deleteStroke();
   pushUndo(); A.splice(sel.a, 1); sel.a = -1; changed(history[sel.i]);
 }
 function deleteStroke(){
@@ -1230,8 +1259,8 @@ cv.addEventListener('dblclick', e => {
   // add an anchor: find the closest point on the path and split that bezier there (de Casteljau)
   const w = toW(e.clientX, e.clientY);
   let best = {d:1e9};
-  for (let i=0;i<A.length-1;i++){
-    const p=A[i], q=A[i+1];
+  for (let i=0;i<(st.closed ? A.length : A.length-1);i++){
+    const p=A[i], q=A[(i+1)%A.length];
     for (let j=0;j<=60;j++){
       const t=j/60, x=bez(p.x,p.ho.x,q.hi.x,q.x,t), y=bez(p.y,p.ho.y,q.hi.y,q.y,t), d=Math.hypot(x-w.x,y-w.y);
       if (d < best.d) best = {d, i, t};
@@ -1239,7 +1268,7 @@ cv.addEventListener('dblclick', e => {
   }
   if (best.d > 14/V.z) return;
   pushUndo();
-  const {i, t} = best, p = A[i], q = A[i+1], L = (a,b) => ({x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t});
+  const {i, t} = best, p = A[i], q = A[(i+1)%A.length], L = (a,b) => ({x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t});
   const ab = L(p, p.ho), bc = L(p.ho, q.hi), cd = L(q.hi, q), abc = L(ab, bc), bcd = L(bc, cd), m = L(abc, bcd);
   p.ho = ab; q.hi = cd;
   A.splice(i+1, 0, {x:m.x, y:m.y, w:p.w+(q.w-p.w)*t, hi:abc, ho:bcd});
@@ -1247,15 +1276,15 @@ cv.addEventListener('dblclick', e => {
 });
 function drawEditGuide(){
   if (!editMode || !sel || !history[sel.i]) return;
-  const A = history[sel.i].path, D = DPR, S2 = (o) => { const p = toS(o.x,o.y); return [p.x*D, p.y*D]; };
+  const st = history[sel.i], A = st.path, D = DPR, S2 = (o) => { const p = toS(o.x,o.y); return [p.x*D, p.y*D]; };
   gx.save();
   gx.strokeStyle = 'rgba(120,190,255,.9)'; gx.lineWidth = 1.2*D;
   gx.beginPath(); gx.moveTo(...S2(A[0]));
-  for (let i=0;i<A.length-1;i++) gx.bezierCurveTo(...S2(A[i].ho), ...S2(A[i+1].hi), ...S2(A[i+1]));
+  for (let i=0;i<(st.closed ? A.length : A.length-1);i++){ const q = A[(i+1)%A.length]; gx.bezierCurveTo(...S2(A[i].ho), ...S2(q.hi), ...S2(q)); }
   gx.stroke();
   if (sel.a >= 0){
     const p = A[sel.a], c = S2(p);
-    for (const [h, show] of [[p.hi, sel.a>0], [p.ho, sel.a<A.length-1]]){
+    for (const [h, show] of [[p.hi, (sel.a>0 || st.closed) && !collapsed(p,p.hi)], [p.ho, (sel.a<A.length-1 || st.closed) && !collapsed(p,p.ho)]]){
       if (!show) continue;
       const q = S2(h);
       gx.beginPath(); gx.moveTo(...c); gx.lineTo(...q); gx.stroke();
@@ -1269,6 +1298,111 @@ function drawEditGuide(){
   });
   gx.restore();
 }
+
+/* ---------- shape tool: line, rectangle, ellipse, polygon, star ----------
+   A shape is an ordinary stroke whose bezier path is built from geometry instead of the mouse,
+   so it gets the same metal, symmetry, undo and Edit anchors as a hand-drawn stroke. */
+let shapeMode = false, shp = null, shpDirty = false, shpA = null, shpB = null, shpMods = {shift:false, alt:false};
+const SH = {kind:'rect', sides:5, depth:45, round:0};
+function setShape(on){
+  shapeMode = on; $('shape').classList.toggle('on', on);
+  if (on){ if (editMode) setEdit(false); if (moveMode) setMove(false); if (cropMode) setCrop(false); }
+  else if (shp){ shp = null; fill(layT); }
+}
+$('shape').onclick = () => setShape(!shapeMode);
+const shBtns = [...document.querySelectorAll('[data-sh]')];
+function syncShape(){
+  shBtns.forEach(b => b.classList.toggle('on', b.dataset.sh===SH.kind));
+  $('row-sides').hidden = !(SH.kind==='polygon' || SH.kind==='star');
+  $('row-depth').hidden = SH.kind!=='star';
+  $('row-round').hidden = SH.kind==='line' || SH.kind==='ellipse';
+  $('l-sides').textContent = SH.kind==='star' ? 'Points' : 'Sides';
+  for (const k of ['sides','depth','round']){ $(k).value = SH[k]; $('v-'+k).textContent = SH[k] + (k==='sides' ? '' : '%'); }
+}
+shBtns.forEach(b => b.onclick = () => { SH.kind = b.dataset.sh; syncShape(); setShape(true); });
+for (const k of ['sides','depth','round']) $(k).addEventListener('input', e => { SH[k] = +e.target.value; syncShape(); });
+syncShape();
+
+const corner = p => ({x:p[0], y:p[1], hi:{x:p[0], y:p[1]}, ho:{x:p[0], y:p[1]}});
+function roundCorners(P, f){        // f = 0 sharp ... 1 fully round; each corner becomes two anchors with a circular arc
+  if (f <= 0) return P.map(corner);
+  const K = .5523, out = [];
+  P.forEach((p, i) => {
+    const a = P[(i+P.length-1)%P.length], b = P[(i+1)%P.length];
+    const la = Math.hypot(a[0]-p[0],a[1]-p[1]), lb = Math.hypot(b[0]-p[0],b[1]-p[1]), r = f*Math.min(la,lb)/2;
+    const A = [p[0]+(a[0]-p[0])/la*r, p[1]+(a[1]-p[1])/la*r], B = [p[0]+(b[0]-p[0])/lb*r, p[1]+(b[1]-p[1])/lb*r];
+    out.push({x:A[0], y:A[1], hi:{x:A[0], y:A[1]}, ho:{x:A[0]+(p[0]-A[0])*K, y:A[1]+(p[1]-A[1])*K}});
+    out.push({x:B[0], y:B[1], hi:{x:B[0]+(p[0]-B[0])*K, y:B[1]+(p[1]-B[1])*K}, ho:{x:B[0], y:B[1]}});
+  });
+  return out;
+}
+function shapeAnchors(a, b, shift, alt){
+  let dx = b.x-a.x, dy = b.y-a.y;
+  if (SH.kind==='line'){
+    if (shift){ const g = Math.round(Math.atan2(dy,dx)/(Math.PI/4))*Math.PI/4, L = Math.hypot(dx,dy); dx = Math.cos(g)*L; dy = Math.sin(g)*L; }
+    return [corner(alt ? [a.x-dx, a.y-dy] : [a.x, a.y]), corner([a.x+dx, a.y+dy])];
+  }
+  if (shift){ const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = (dx<0?-1:1)*m; dy = (dy<0?-1:1)*m; }
+  const x0 = alt ? a.x-Math.abs(dx) : Math.min(a.x, a.x+dx), x1 = alt ? a.x+Math.abs(dx) : Math.max(a.x, a.x+dx);
+  const y0 = alt ? a.y-Math.abs(dy) : Math.min(a.y, a.y+dy), y1 = alt ? a.y+Math.abs(dy) : Math.max(a.y, a.y+dy);
+  const cx = (x0+x1)/2, cy = (y0+y1)/2, rx = (x1-x0)/2, ry = (y1-y0)/2;
+  if (SH.kind==='ellipse'){
+    const K = .5523;
+    return [
+      {x:cx+rx, y:cy, hi:{x:cx+rx, y:cy-ry*K}, ho:{x:cx+rx, y:cy+ry*K}},
+      {x:cx, y:cy+ry, hi:{x:cx+rx*K, y:cy+ry}, ho:{x:cx-rx*K, y:cy+ry}},
+      {x:cx-rx, y:cy, hi:{x:cx-rx, y:cy+ry*K}, ho:{x:cx-rx, y:cy-ry*K}},
+      {x:cx, y:cy-ry, hi:{x:cx-rx*K, y:cy-ry}, ho:{x:cx+rx*K, y:cy-ry}}];
+  }
+  let P;
+  if (SH.kind==='rect') P = [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+  else {
+    // regular polygon or star pointing up, stretched to fill the dragged box
+    const star = SH.kind==='star', m = star ? SH.sides*2 : SH.sides, U = [];
+    for (let i=0;i<m;i++){ const g = -Math.PI/2 + i*2*Math.PI/m, r = star && i%2 ? SH.depth/100 : 1; U.push([Math.cos(g)*r, Math.sin(g)*r]); }
+    const ux = U.map(p=>p[0]), uy = U.map(p=>p[1]), ux0 = Math.min(...ux), ux1 = Math.max(...ux), uy0 = Math.min(...uy), uy1 = Math.max(...uy);
+    P = U.map(([x,y]) => [x0+(x-ux0)/(ux1-ux0)*(x1-x0), y0+(y-uy0)/(uy1-uy0)*(y1-y0)]);
+  }
+  return roundCorners(P, SH.round/100);
+}
+function updateShape(){
+  if (!shp) return;
+  const A = shapeAnchors(shpA, shpB, shpMods.shift, shpMods.alt);
+  A.forEach(p => p.w = S.size);
+  shp.path = A; delete shp._cache;
+  shp.tiny = Math.hypot(shpB.x-shpA.x, shpB.y-shpA.y)*V.z < 4;
+  if (shp.shape==='line'){       // lines taper like a brush stroke, capped so short lines keep a body
+    const L = Math.hypot(A[1].x-A[0].x, A[1].y-A[0].y);
+    shp.tin = Math.min(S.tin, L*.4); shp.tout = Math.min(S.tout, L*.4);
+  }
+  shpDirty = true;
+}
+function drawShape(){
+  fill(layT); shpDirty = false;
+  if (shp && !shp.tiny) drawSegs(layT, strokeAll(shp));
+}
+function shapeDown(e){
+  shpA = toW(e.clientX, e.clientY); shpB = {...shpA}; shpMods = {shift:e.shiftKey, alt:e.altKey};
+  const c = symCenter();
+  shp = {shape:SH.kind, closed:SH.kind!=='line', tin:0, tout:0, sym:{...S.sym, cx:c.x, cy:c.y}};
+  updateShape();
+}
+function shapeMove(e){
+  if (!shp) return;
+  shpB = toW(e.clientX, e.clientY); shpMods = {shift:e.shiftKey, alt:e.altKey}; updateShape();
+}
+function shapeUp(){
+  const s = shp; shp = null;
+  if (s.tiny){ fill(layT); return; }
+  fill(layT); drawSegs(layT, strokeAll(s)); commit();
+  delete s.tiny; pushUndo(); history.push(s);
+}
+// pressing or releasing Shift / Alt mid-drag updates the shape immediately
+for (const ev of ['keydown','keyup']) addEventListener(ev, e => {
+  if (!shp || (e.key!=='Shift' && e.key!=='Alt')) return;
+  if (e.key==='Alt') e.preventDefault();
+  shpMods = {shift:e.shiftKey, alt:e.altKey}; updateShape();
+});
 
 addEventListener('resize', () => resize());
 sync(); resize(); requestAnimationFrame(frame);

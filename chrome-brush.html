@@ -30,6 +30,9 @@ button.on{color:#111;background:linear-gradient(180deg,#fafafa,#9a9aa2)}
 .sep{width:1px;height:20px;background:var(--line);margin:0 3px}
 .panel{position:fixed;top:16px;right:16px;width:272px;max-height:calc(100% - 100px);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
 .panel h3{font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.shapegrid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.shapegrid button{display:grid;place-items:center;padding:7px 0;border:1px solid var(--line)}
+.shapegrid svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
 .chips{display:flex;flex-wrap:wrap;gap:4px}
 .chips button{padding:6px 9px;font-size:12px;border:1px solid var(--line)}
 .clrs{display:flex;gap:14px;flex-wrap:wrap}
@@ -84,14 +87,12 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
   </div>
   <div class="group">
     <h3>Shapes</h3>
-    <div class="chips" id="shapes">
-      <button data-sh="line">Line</button><button data-sh="rect" class="on">Rectangle</button><button data-sh="ellipse">Ellipse</button>
-      <button data-sh="polygon">Polygon</button><button data-sh="star">Star</button>
-    </div>
+    <div class="shapegrid" id="shapes"></div>
+    <div class="row"><div class="top"><span>Selected</span><span id="sh-name"></span></div></div>
     <div class="row" id="row-sides" hidden><div class="top"><span id="l-sides">Sides</span><span id="v-sides"></span></div><input id="sides" type="range" min="3" max="12" value="5"></div>
     <div class="row" id="row-depth" hidden><div class="top"><span>Inner radius</span><span id="v-depth"></span></div><input id="depth" type="range" min="15" max="90" value="45"><div class="ends"><span>Spiky</span><span>Blunt</span></div></div>
     <div class="row" id="row-round"><div class="top"><span>Corner roundness</span><span id="v-round"></span></div><input id="round" type="range" min="0" max="100" value="0"></div>
-    <p class="note">Turn on Shape (U) and drag on the canvas. Shift keeps proportions or snaps lines to 45°, Alt draws from the centre. Shapes use the current size, material and symmetry, and Edit gives them anchors. Lines use the taper settings.</p>
+    <p class="note">Turn on Shape (U) and drag on the canvas. Shift keeps proportions or snaps lines and arrows to 45°, Alt draws from the centre. Shapes use the current size, material and symmetry, and Edit gives them anchors. Lines use the taper settings.</p>
   </div>
   <div class="group">
     <h3>Metal</h3>
@@ -1303,25 +1304,35 @@ function drawEditGuide(){
    A shape is an ordinary stroke whose bezier path is built from geometry instead of the mouse,
    so it gets the same metal, symmetry, undo and Edit anchors as a hand-drawn stroke. */
 let shapeMode = false, shp = null, shpDirty = false, shpA = null, shpB = null, shpMods = {shift:false, alt:false};
-const SH = {kind:'rect', sides:5, depth:45, round:0};
+const SH = {kind:'rect', sides:7, points:5, depth:45, round:0};
 function setShape(on){
   shapeMode = on; $('shape').classList.toggle('on', on);
   if (on){ if (editMode) setEdit(false); if (moveMode) setMove(false); if (cropMode) setCrop(false); }
   else if (shp){ shp = null; fill(layT); }
 }
 $('shape').onclick = () => setShape(!shapeMode);
-const shBtns = [...document.querySelectorAll('[data-sh]')];
+let shBtns = [];
+// every shape: id, name, and build options (n = fixed sides, lock = always 1:1)
+const SHAPES = [
+  ['line','Line'], ['rect','Rectangle'], ['square','Square',{lock:1}], ['circle','Circle',{lock:1}], ['ellipse','Ellipse'],
+  ['triangle','Triangle',{n:3}], ['diamond','Diamond',{n:4}], ['pentagon','Pentagon',{n:5}], ['hexagon','Hexagon',{n:6}], ['octagon','Octagon',{n:8}],
+  ['polygon','Polygon (any sides)'], ['star','Star'], ['heart','Heart'], ['arrow','Arrow'], ['cross','Cross'],
+];
+const shInfo = k => SHAPES.find(x => x[0]===k);
+const ROUNDABLE = k => !['line','circle','ellipse','heart'].includes(k);
 function syncShape(){
   shBtns.forEach(b => b.classList.toggle('on', b.dataset.sh===SH.kind));
+  $('sh-name').textContent = shInfo(SH.kind)[1];
   $('row-sides').hidden = !(SH.kind==='polygon' || SH.kind==='star');
   $('row-depth').hidden = SH.kind!=='star';
-  $('row-round').hidden = SH.kind==='line' || SH.kind==='ellipse';
-  $('l-sides').textContent = SH.kind==='star' ? 'Points' : 'Sides';
-  for (const k of ['sides','depth','round']){ $(k).value = SH[k]; $('v-'+k).textContent = SH[k] + (k==='sides' ? '' : '%'); }
+  $('row-round').hidden = !ROUNDABLE(SH.kind);
+  const star = SH.kind==='star';
+  $('l-sides').textContent = star ? 'Points' : 'Sides';
+  $('sides').value = star ? SH.points : SH.sides; $('v-sides').textContent = star ? SH.points : SH.sides;
+  for (const k of ['depth','round']){ $(k).value = SH[k]; $('v-'+k).textContent = SH[k]+'%'; }
 }
-shBtns.forEach(b => b.onclick = () => { SH.kind = b.dataset.sh; syncShape(); setShape(true); });
-for (const k of ['sides','depth','round']) $(k).addEventListener('input', e => { SH[k] = +e.target.value; syncShape(); });
-syncShape();
+$('sides').addEventListener('input', e => { SH[SH.kind==='star' ? 'points' : 'sides'] = +e.target.value; syncShape(); });
+for (const k of ['depth','round']) $(k).addEventListener('input', e => { SH[k] = +e.target.value; syncShape(); });
 
 const corner = p => ({x:p[0], y:p[1], hi:{x:p[0], y:p[1]}, ho:{x:p[0], y:p[1]}});
 function roundCorners(P, f){        // f = 0 sharp ... 1 fully round; each corner becomes two anchors with a circular arc
@@ -1336,17 +1347,31 @@ function roundCorners(P, f){        // f = 0 sharp ... 1 fully round; each corne
   });
   return out;
 }
-function shapeAnchors(a, b, shift, alt){
+const HEART = [   // unit-box bezier anchors [x,y, hiX,hiY, hoX,hoY], clockwise from the top dip
+  [.5,.2, .47,.04, .53,.04], [.75,0, .62,0, .9,0], [1,.3, 1,.12, 1,.52], [.5,1, .62,.86, .38,.86], [0,.3, 0,.52, 0,.12], [.25,0, .1,0, .38,0]];
+function polyUnit(m, inner){       // regular polygon / star pointing up, on the unit circle
+  const U = [];
+  for (let i=0;i<m;i++){ const g = -Math.PI/2 + i*2*Math.PI/m, r = inner && i%2 ? inner : 1; U.push([Math.cos(g)*r, Math.sin(g)*r]); }
+  return U;
+}
+function shapeAnchors(kind, a, b, shift, alt, round){
   let dx = b.x-a.x, dy = b.y-a.y;
-  if (SH.kind==='line'){
+  const info = shInfo(kind)[2] || {};
+  if (kind==='line' || kind==='arrow'){
     if (shift){ const g = Math.round(Math.atan2(dy,dx)/(Math.PI/4))*Math.PI/4, L = Math.hypot(dx,dy); dx = Math.cos(g)*L; dy = Math.sin(g)*L; }
-    return [corner(alt ? [a.x-dx, a.y-dy] : [a.x, a.y]), corner([a.x+dx, a.y+dy])];
+    const s0 = alt ? [a.x-dx, a.y-dy] : [a.x, a.y], s1 = [a.x+dx, a.y+dy];
+    if (kind==='line') return [corner(s0), corner(s1)];
+    // arrow outline along the drag direction: shaft, then a head about a third of the length
+    const L = Math.hypot(s1[0]-s0[0], s1[1]-s0[1]) || 1, ux = (s1[0]-s0[0])/L, uy = (s1[1]-s0[1])/L, nx = -uy, ny = ux;
+    const sw = L*.1, hw = L*.27, hb = L*.64, at = (t, w) => [s0[0]+ux*t+nx*w, s0[1]+uy*t+ny*w];
+    return roundCorners([at(0,-sw), at(hb,-sw), at(hb,-hw), at(L,0), at(hb,hw), at(hb,sw), at(0,sw)], round);
   }
-  if (shift){ const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = (dx<0?-1:1)*m; dy = (dy<0?-1:1)*m; }
+  if (shift || info.lock){ const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = (dx<0?-1:1)*m; dy = (dy<0?-1:1)*m; }
   const x0 = alt ? a.x-Math.abs(dx) : Math.min(a.x, a.x+dx), x1 = alt ? a.x+Math.abs(dx) : Math.max(a.x, a.x+dx);
   const y0 = alt ? a.y-Math.abs(dy) : Math.min(a.y, a.y+dy), y1 = alt ? a.y+Math.abs(dy) : Math.max(a.y, a.y+dy);
   const cx = (x0+x1)/2, cy = (y0+y1)/2, rx = (x1-x0)/2, ry = (y1-y0)/2;
-  if (SH.kind==='ellipse'){
+  const toBox = ([x,y]) => [x0+x*(x1-x0), y0+y*(y1-y0)];
+  if (kind==='ellipse' || kind==='circle'){
     const K = .5523;
     return [
       {x:cx+rx, y:cy, hi:{x:cx+rx, y:cy-ry*K}, ho:{x:cx+rx, y:cy+ry*K}},
@@ -1354,20 +1379,34 @@ function shapeAnchors(a, b, shift, alt){
       {x:cx-rx, y:cy, hi:{x:cx-rx, y:cy+ry*K}, ho:{x:cx-rx, y:cy-ry*K}},
       {x:cx, y:cy-ry, hi:{x:cx-rx*K, y:cy-ry}, ho:{x:cx+rx*K, y:cy-ry}}];
   }
-  let P;
-  if (SH.kind==='rect') P = [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
-  else {
-    // regular polygon or star pointing up, stretched to fill the dragged box
-    const star = SH.kind==='star', m = star ? SH.sides*2 : SH.sides, U = [];
-    for (let i=0;i<m;i++){ const g = -Math.PI/2 + i*2*Math.PI/m, r = star && i%2 ? SH.depth/100 : 1; U.push([Math.cos(g)*r, Math.sin(g)*r]); }
-    const ux = U.map(p=>p[0]), uy = U.map(p=>p[1]), ux0 = Math.min(...ux), ux1 = Math.max(...ux), uy0 = Math.min(...uy), uy1 = Math.max(...uy);
-    P = U.map(([x,y]) => [x0+(x-ux0)/(ux1-ux0)*(x1-x0), y0+(y-uy0)/(uy1-uy0)*(y1-y0)]);
-  }
-  return roundCorners(P, SH.round/100);
+  if (kind==='heart') return HEART.map(h => { const p = toBox([h[0],h[1]]), i = toBox([h[2],h[3]]), o = toBox([h[4],h[5]]);
+    return {x:p[0], y:p[1], hi:{x:i[0], y:i[1]}, ho:{x:o[0], y:o[1]}}; });
+  let U;
+  if (kind==='rect' || kind==='square') U = [[0,0],[1,0],[1,1],[0,1]];
+  else if (kind==='cross'){ const t = 1/3, u = 2/3; U = [[t,0],[u,0],[u,t],[1,t],[1,u],[u,u],[u,1],[t,1],[t,u],[0,u],[0,t],[t,t]]; }
+  else U = kind==='star' ? polyUnit(SH.points*2, SH.depth/100) : polyUnit(info.n || SH.sides);
+  // stretch the shape's own bounds to fill the dragged box
+  const ux = U.map(p=>p[0]), uy = U.map(p=>p[1]), ux0 = Math.min(...ux), ux1 = Math.max(...ux), uy0 = Math.min(...uy), uy1 = Math.max(...uy);
+  return roundCorners(U.map(([x,y]) => toBox([(x-ux0)/(ux1-ux0), (y-uy0)/(uy1-uy0)])), round);
 }
+// panel icons are drawn from the same geometry, so each button shows exactly what it makes
+(function buildShapeButtons(){
+  const host = $('shapes');
+  for (const [k, name] of SHAPES){
+    const line = k==='line' || k==='arrow', wide = k==='rect' || k==='ellipse';
+    const A = shapeAnchors(k, line ? {x:3,y:19} : {x:wide?2:3, y:wide?6:3}, line ? {x:21,y:5} : {x:wide?22:21, y:wide?18:21}, false, false, 0);
+    const closed = k!=='line', f = n => +n.toFixed(2);
+    let d = `M${f(A[0].x)} ${f(A[0].y)}`;
+    for (let i=0;i<(closed ? A.length : A.length-1);i++){ const p = A[i], q = A[(i+1)%A.length]; d += `C${f(p.ho.x)} ${f(p.ho.y)} ${f(q.hi.x)} ${f(q.hi.y)} ${f(q.x)} ${f(q.y)}`; }
+    host.insertAdjacentHTML('beforeend', `<button data-sh="${k}" title="${name}" aria-label="${name}"><svg viewBox="0 0 24 24"><path d="${d}${closed?'Z':''}"/></svg></button>`);
+  }
+  shBtns = [...host.querySelectorAll('[data-sh]')];
+  shBtns.forEach(b => b.onclick = () => { SH.kind = b.dataset.sh; syncShape(); setShape(true); });
+  syncShape();
+})();
 function updateShape(){
   if (!shp) return;
-  const A = shapeAnchors(shpA, shpB, shpMods.shift, shpMods.alt);
+  const A = shapeAnchors(shp.shape, shpA, shpB, shpMods.shift, shpMods.alt, ROUNDABLE(shp.shape) ? SH.round/100 : 0);
   A.forEach(p => p.w = S.size);
   shp.path = A; delete shp._cache;
   shp.tiny = Math.hypot(shpB.x-shpA.x, shpB.y-shpA.y)*V.z < 4;

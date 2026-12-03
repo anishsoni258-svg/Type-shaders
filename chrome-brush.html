@@ -4,70 +4,150 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chrome Brush</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0a0a0b;--ink:#e9e9ec;--dim:#8a8a92;--panel:rgba(20,20,23,.78);--line:rgba(255,255,255,.09)}
+:root{--frame:#565656;--surface:#e7e6e1;--card:#ffffff;--ink:#1d1d1f;--dim:#8a8984;--line:rgba(0,0,0,.08);--chip:#f1f0ec;--dark:#2a2a2a;--lime:#eef34a;color-scheme:light}
 *{box-sizing:border-box;margin:0}
 [hidden]{display:none!important}
-html,body{height:100%;background:var(--bg);color:var(--ink);font:13px/1.3 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
-canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+html,body{height:100%;overflow:hidden;background:var(--frame);color:var(--ink);font:13px/1.3 "Manrope",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+button{all:unset;cursor:pointer;border-radius:999px;color:var(--dim);transition:background .15s,color .15s;-webkit-tap-highlight-color:transparent}
+button:hover{color:var(--ink)}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* frame */
+.app{position:fixed;inset:10px;background:var(--surface);border-radius:34px;display:flex;flex-direction:column;overflow:hidden}
+.top{display:flex;align-items:center;gap:16px;padding:16px 26px 14px 16px;min-height:84px}
+.logo{width:52px;height:52px;border-radius:50%;background:var(--card);display:grid;place-items:center;flex:none}
+.logo span{width:24px;height:24px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff 0 12%,#c9ccd1 30%,#5d6168 62%,#e9ebee 78%,#8b8f96)}
+.top h1{font-size:32px;font-weight:500;letter-spacing:-.03em;white-space:nowrap}
+.stats{margin-left:auto;display:flex;gap:40px}
+.stat small{display:block;font-size:11px;color:var(--dim);margin-bottom:4px}
+.stat b{font-size:24px;font-weight:400;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat b i{font-style:normal;font-size:12px;color:var(--dim);margin-left:3px}
+
+/* canvas */
+#stage{position:relative;flex:1;min-height:0;margin:0 12px;border-radius:28px;background:var(--card);overflow:hidden}
+#stage.checker{background:repeating-conic-gradient(#fff 0 25%,#ececea 0 50%) 0 0/20px 20px}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #gl{cursor:crosshair}
 #gl.moving{cursor:move}
 #gl.editing{cursor:default}
 #gl.panning{cursor:grab}
 #gl.cropping{cursor:crosshair}
-.drop{position:fixed;inset:0;border:2px dashed rgba(255,255,255,.35);border-radius:18px;margin:10px;display:grid;place-items:center;color:var(--ink);font-size:14px;letter-spacing:.06em;text-transform:uppercase;background:rgba(10,10,11,.55);pointer-events:none}
-.btnrow{display:flex;flex-wrap:wrap;gap:4px}
-.btnrow button{padding:6px 9px;font-size:12px;border:1px solid var(--line)}
-.note{font-size:11px;color:#6d6d75;line-height:1.4}
 #guide{pointer-events:none}
-.glass{background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-.bar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);display:flex;flex-wrap:wrap;justify-content:center;gap:2px;align-items:center;padding:6px}
-button{all:unset;cursor:pointer;padding:7px 9px;border-radius:9px;color:var(--dim);transition:.15s}
-button:hover{color:var(--ink);background:rgba(255,255,255,.05)}
-button:focus-visible{outline:1px solid #aaa}
-button:disabled{opacity:.35;cursor:default;background:none}
-button.on{color:#111;background:linear-gradient(180deg,#fafafa,#9a9aa2)}
-.sep{width:1px;height:20px;background:var(--line);margin:0 3px}
-.panel{position:fixed;top:16px;right:16px;width:272px;max-height:calc(100% - 100px);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
-.panel h3{font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.hint{position:absolute;top:18px;left:20px;right:320px;color:var(--dim);font-size:12px;pointer-events:none;transition:opacity .6s}
+
+/* bottom dock */
+.dockrow{padding:12px 12px 14px;display:flex;justify-content:center}
+.dock{display:flex;align-items:center;gap:6px;padding:6px;background:var(--card);border-radius:999px;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.dock::-webkit-scrollbar{display:none}
+.grp{display:flex;align-items:center;gap:4px;flex:none}
+.dot{width:5px;height:5px;border-radius:50%;background:#d9d8d3;margin:0 4px;flex:none}
+.ico{width:40px;height:40px;display:grid;place-items:center;background:var(--chip);color:var(--ink);flex:none}
+.ico:hover{background:#e6e5df}
+.ico.sm{width:32px;height:32px;background:none;color:var(--dim)}
+.ico.sm:hover{background:var(--chip);color:var(--ink)}
+.ico.sm svg{width:16px;height:16px}
+.ico.dark{width:48px;height:48px;background:var(--chip);color:var(--ink)}
+.ico.dark.on{background:var(--dark);color:#fff}
+.ico.tool.on{background:var(--lime);color:var(--ink)}
+.mat{display:flex;align-items:center;gap:7px;height:40px;padding:0 14px 0 10px;color:var(--dim);flex:none}
+.mat:hover{background:var(--chip)}
+.mat.on{background:var(--dark);color:#fff}
+.sw{width:14px;height:14px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.sw0{background:linear-gradient(160deg,#fff 10%,#9aa0a8 50%,#f2f3f5 62%,#5b6068)}
+.sw1{background:linear-gradient(160deg,#fff3c4 10%,#c99a3c 50%,#ffe9a6 62%,#7c5717)}
+.sw2{background:conic-gradient(from 40deg,#ff6fd8,#6fd3ff,#8bff8a,#ffe66f,#ff6fd8)}
+.sw3{background:radial-gradient(circle at 35% 30%,#fff 0 15%,#a9b6bd 45%,#4f5b62)}
+.sw4{background:radial-gradient(circle at 40% 35%,#d4d1ca,#8c8981)}
+.num{display:flex;flex-direction:column;align-items:center;min-width:34px;font-size:15px;font-variant-numeric:tabular-nums}
+.num small{font-size:9px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.zr{min-width:48px;height:32px;display:grid;place-items:center;color:var(--ink);font-variant-numeric:tabular-nums}
+.zr:hover{background:var(--chip)}
+.seg{display:flex;align-items:center;gap:4px;padding:4px;margin-left:6px;background:var(--dark);border-radius:999px;flex:none}
+.seg .ico{background:rgba(255,255,255,.09);color:#fff}
+.seg .ico:hover{background:rgba(255,255,255,.18)}
+.exp{display:flex;align-items:center;gap:8px;height:40px;padding:0 18px 0 14px;background:var(--lime);color:var(--ink);font-weight:600}
+.exp:hover{filter:brightness(1.04);color:var(--ink)}
+
+/* settings panel */
+.panel{position:absolute;top:12px;right:12px;bottom:12px;width:286px;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:18px;background:rgba(244,243,239,.94);border-radius:24px;box-shadow:0 18px 50px rgba(0,0,0,.10),0 0 0 1px rgba(0,0,0,.04);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);z-index:2}
+.panel h3{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.group{display:flex;flex-direction:column;gap:12px}
+.chips,.btnrow{display:flex;flex-wrap:wrap;gap:4px}
+.chips button,.btnrow button{padding:7px 12px;font-size:12px;background:rgba(255,255,255,.7);color:var(--ink)}
+.chips button:hover,.btnrow button:hover{background:#fff}
+.chips button.on,.btnrow button.on{background:var(--dark);color:#fff}
 .shapegrid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
-.shapegrid button{display:grid;place-items:center;padding:7px 0;border:1px solid var(--line)}
-.shapegrid svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
-.chips{display:flex;flex-wrap:wrap;gap:4px}
-.chips button{padding:6px 9px;font-size:12px;border:1px solid var(--line)}
+.shapegrid button{display:grid;place-items:center;padding:8px 0;border-radius:14px;background:rgba(255,255,255,.7);color:var(--ink)}
+.shapegrid button:hover{background:#fff}
+.shapegrid button.on{background:var(--lime)}
+.shapegrid svg{width:22px;height:22px}
 .clrs{display:flex;gap:14px;flex-wrap:wrap}
 .clrs label{display:flex;gap:8px;align-items:center;color:var(--dim)}
-input[type=color]{width:34px;height:24px;border:1px solid var(--line);border-radius:6px;background:none;padding:0;cursor:pointer}
-body.checker{background:repeating-conic-gradient(#2a2a2e 0 25%,#1c1c1f 0 50%) 0 0/20px 20px}
-.modal{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.45);z-index:20;padding:16px}
-.dlg{width:min(380px,100%);padding:18px;display:flex;flex-direction:column;gap:14px;max-height:100%;overflow:auto}
-.dlg h2{font-size:15px;font-weight:600}
-.dlg .lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-.dlg .chk{display:flex;gap:8px;align-items:center;color:var(--ink)}
-.dlg input[type=text]{width:100%;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:8px 10px;font:inherit}
-.dlg .meta{color:var(--dim);font-variant-numeric:tabular-nums}
-.dlg .go{color:#111;background:linear-gradient(180deg,#fafafa,#a8a8b0);text-align:center;padding:9px 14px;font-weight:600}
-.dlg .acts{display:flex;justify-content:flex-end;gap:8px}
+input[type=color]{width:34px;height:24px;border:1px solid var(--line);border-radius:8px;background:none;padding:0;cursor:pointer}
+.note{font-size:11px;color:var(--dim);line-height:1.45}
 .row{display:flex;flex-direction:column;gap:6px}
-.row .top{display:flex;justify-content:space-between;color:var(--dim)}
+.row .top{display:flex;justify-content:space-between;color:var(--dim);padding:0;min-height:0}
 .row .top span:last-child{color:var(--ink);font-variant-numeric:tabular-nums}
-.row .ends{display:flex;justify-content:space-between;font-size:10px;color:#5d5d64;text-transform:uppercase;letter-spacing:.06em}
-input[type=range]{width:100%;accent-color:#d6d6dc}
-.group{display:flex;flex-direction:column;gap:12px}
-.hint{position:fixed;top:18px;left:18px;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;font-size:11px;pointer-events:none;transition:opacity .6s}
+.row .ends{display:flex;justify-content:space-between;font-size:10px;color:#a9a8a2;text-transform:uppercase;letter-spacing:.06em}
+input[type=range]{width:100%;accent-color:var(--dark)}
+
+/* export dialog, drop zone, toast */
+.modal{position:fixed;inset:0;display:grid;place-items:center;background:rgba(40,40,38,.35);z-index:20;padding:16px}
+.dlg{width:min(400px,100%);padding:22px;display:flex;flex-direction:column;gap:16px;max-height:100%;overflow:auto;background:#f4f3ef;border-radius:28px;box-shadow:0 30px 80px rgba(0,0,0,.25)}
+.dlg h2{font-size:22px;font-weight:500;letter-spacing:-.02em}
+.dlg .lbl{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.dlg .chk{display:flex;gap:8px;align-items:center;color:var(--ink)}
+.dlg input[type=text]{width:100%;background:#fff;border:1px solid var(--line);border-radius:12px;color:var(--ink);padding:10px 12px;font:inherit}
+.dlg .meta{color:var(--dim);font-variant-numeric:tabular-nums}
+.dlg .acts{display:flex;justify-content:flex-end;gap:8px}
+.dlg .acts button{padding:10px 16px;color:var(--ink)}
+.dlg .acts button:hover{background:rgba(0,0,0,.05)}
+.dlg .go{background:var(--lime);font-weight:600}
+.dlg .go:hover{background:var(--lime);filter:brightness(1.04)}
+.drop{position:fixed;inset:0;border:2px dashed rgba(0,0,0,.25);border-radius:34px;margin:10px;display:grid;place-items:center;color:var(--ink);font-size:15px;background:rgba(255,255,255,.6);pointer-events:none;z-index:15}
+.toast{position:fixed;top:22px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:999px;background:var(--dark);color:#fff;z-index:30;transition:opacity .4s}
 .err{position:fixed;inset:0;display:grid;place-items:center;color:var(--dim);padding:24px;text-align:center}
+
+@media (max-width:1180px){ .mat .ml{display:none} .mat{padding:0 13px} .stats{gap:26px} }
+@media (max-width:900px){ .stat:nth-child(4),.stat:nth-child(5){display:none} }
 @media (max-width:640px){
-  .panel{top:auto;left:16px;right:16px;width:auto;bottom:118px;max-height:45%}
+  .app{inset:0;border-radius:0}
+  .top{min-height:64px;padding:10px 14px 10px 10px;gap:10px}
+  .logo{width:40px;height:40px}
+  .top h1{font-size:22px}
+  .stats{gap:16px} .stat:nth-child(2),.stat:nth-child(3){display:none} .stat b{font-size:18px}
+  #stage{margin:0 8px;border-radius:22px}
+  .panel{left:8px;right:8px;top:auto;width:auto;max-height:62%;bottom:8px}
   .hint{display:none}
+  .dock{justify-content:flex-start}
+  .dockrow{padding:8px 8px calc(10px + env(safe-area-inset-bottom,0px))}
 }
 </style>
 </head>
 <body>
-<canvas id="gl"></canvas>
-<canvas id="guide"></canvas>
-<div class="hint" id="hint">Draw anywhere · scroll to zoom · space-drag to pan · drop an image to trace · U shapes · M move · E edit anchors · 1–5 material · [ ] size · ⌘/Ctrl Z undo · C clear</div>
+<div class="app">
+  <header class="top">
+    <div class="logo" aria-hidden="true"><span></span></div>
+    <h1>Chrome Brush</h1>
+    <div class="stats" aria-live="polite">
+      <div class="stat"><small>Material</small><b id="st-mat">Chrome</b></div>
+      <div class="stat"><small>Brush</small><b id="st-brush">Taper</b></div>
+      <div class="stat"><small>Size</small><b><span id="st-size">26</span><i>px</i></b></div>
+      <div class="stat"><small>Strokes</small><b id="st-count">0</b></div>
+      <div class="stat"><small>Zoom</small><b><span id="st-zoom">100</span><i>%</i></b></div>
+    </div>
+  </header>
 
-<div class="panel glass" id="panel">
+  <main id="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="guide"></canvas>
+    <div class="hint" id="hint">Draw anywhere · scroll to zoom · space-drag to pan · drop an image to trace · B brush · U shapes · E edit · M move · 1–5 material · [ ] size · ⌘/Ctrl Z undo</div>
+    <div class="panel" id="panel">
   <div class="group">
     <h3>Brush</h3>
     <div class="chips" id="presets">
@@ -113,9 +193,9 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
       <button data-bg="solid" class="on">Solid</button><button data-bg="gradient">Gradient</button>
       <button data-bg="paper">Paper</button><button data-bg="transparent">Transparent</button>
     </div>
-    <div class="clrs" id="row-solid"><label>Color <input type="color" id="bg-solid" value="#0c0c0d"></label></div>
+    <div class="clrs" id="row-solid"><label>Color <input type="color" id="bg-solid" value="#ffffff"></label></div>
     <div class="group" id="row-grad" hidden>
-      <div class="clrs"><label>From <input type="color" id="bg-g1" value="#2a2f3a"></label><label>To <input type="color" id="bg-g2" value="#060607"></label></div>
+      <div class="clrs"><label>From <input type="color" id="bg-g1" value="#ffffff"></label><label>To <input type="color" id="bg-g2" value="#d8d6cf"></label></div>
       <div class="chips"><button id="g-lin" class="on">Linear</button><button id="g-rad">Radial</button></div>
       <div class="row" id="row-angle"><div class="top"><span>Angle</span><span id="v-angle"></span></div><input id="bg-angle" type="range" min="0" max="360" value="270"></div>
     </div>
@@ -147,12 +227,45 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
     <div class="row"><div class="top"><span>Opacity</span><span id="v-refop"></span></div><input id="refop" type="range" min="0" max="100" value="35"></div>
     <div class="row"><div class="top"><span>Image size</span><span id="v-refsize">–</span></div><input id="refsize" type="range" min="5" max="400" value="100" disabled></div>
     <div class="btnrow"><button id="crop" disabled>Crop</button><button id="uncrop" disabled>Reset crop</button></div>
-    <p class="note">Drop an image anywhere on the canvas. Turn on Move to drag it, scroll or pinch to resize. In Crop, drag the edges or corners to trim it. It never appears in saved PNGs.</p>
+    <p class="note">Drop an image anywhere on the canvas. Turn on Move to drag it, scroll or pinch to resize. In Crop, drag the edges or corners to trim it. It never appears in exports.</p>
   </div>
+</div>
+  </main>
+
+  <footer class="dockrow">
+    <nav class="dock" aria-label="Tools">
+      <button id="toggle" class="ico dark on" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+      <div class="grp">
+        <button id="brush" class="ico tool on" title="Brush (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5c3 0 5-1.6 5-4a2.5 2.5 0 0 0-2.5-2.5c-2.2 0-2.5 3.5-2.5 6.5z"/><path d="M8.2 14.6 19.5 3.5l1 1L9.4 15.8"/></svg></button>
+        <button id="shape" class="ico tool" title="Shapes (U)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="10.5" width="10" height="10" rx="1.5"/><circle cx="15.5" cy="8.5" r="5"/></svg></button>
+        <button id="edit" class="ico tool" title="Edit anchor points (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5C8 9 16 15 18.5 5.5"/><rect x="3" y="17" width="4" height="4" rx=".5"/><rect x="17" y="3" width="4" height="4" rx=".5"/></svg></button>
+        <button id="move" class="ico tool" title="Move image or symmetry centre (M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9.5 5.5 12 3l2.5 2.5M9.5 18.5 12 21l2.5-2.5M5.5 9.5 3 12l2.5 2.5M18.5 9.5 21 12l-2.5 2.5"/></svg></button>
+      </div>
+      <i class="dot"></i>
+      <div class="grp mats"><button data-m="0" class="mat on" title="Chrome (1)"><span class="sw sw0"></span><span class="ml">Chrome</span></button><button data-m="1" class="mat" title="Gold (2)"><span class="sw sw1"></span><span class="ml">Gold</span></button><button data-m="2" class="mat" title="Holo (3)"><span class="sw sw2"></span><span class="ml">Holo</span></button><button data-m="3" class="mat" title="Liquid (4)"><span class="sw sw3"></span><span class="ml">Liquid</span></button><button data-m="4" class="mat" title="Stone (5)"><span class="sw sw4"></span><span class="ml">Stone</span></button></div>
+      <i class="dot"></i>
+      <div class="grp">
+        <button id="szdn" class="ico sm" title="Smaller brush ([)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+        <span class="num"><small>Size</small><span id="szv">26</span></span>
+        <button id="szup" class="ico sm" title="Bigger brush (])"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
+      </div>
+      <i class="dot"></i>
+      <div class="grp">
+        <button id="zout" class="ico sm" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+        <button id="zreset" class="zr" title="Reset zoom (0)">100%</button>
+        <button id="zin" class="ico sm" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
+      </div>
+      <div class="seg">
+        <button id="undo" class="ico" title="Undo (⌘/Ctrl Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5v5h5"/><path d="M4.6 9.5A8 8 0 1 1 6.5 17.6"/></svg></button>
+        <button id="clear" class="ico" title="Clear canvas (C)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13"/></svg></button>
+        <button id="save" class="exp" title="Export (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg><span>Export</span></button>
+      </div>
+    </nav>
+  </footer>
 </div>
 
 <div class="modal" id="exp" hidden>
-  <div class="dlg glass" role="dialog" aria-labelledby="exp-title">
+  <div class="dlg" role="dialog" aria-labelledby="exp-title">
     <h2 id="exp-title">Export image</h2>
     <div class="group"><span class="lbl">Format</span>
       <div class="chips" id="exp-fmt"><button data-f="png" class="on">PNG</button><button data-f="jpg">JPG</button><button data-f="webp">WebP</button></div></div>
@@ -170,32 +283,20 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
   </div>
 </div>
 
-<div class="bar glass">
-  <button data-m="0" class="on">Chrome</button>
-  <button data-m="1">Gold</button>
-  <button data-m="2">Holo</button>
-  <button data-m="3">Liquid</button>
-  <button data-m="4">Stone</button>
-  <span class="sep"></span>
-  <button id="shape" title="Draw shapes (U)">Shape</button>
-  <button id="edit" title="Edit stroke anchor points (E)">Edit</button>
-  <button id="move" title="Move image or symmetry centre (M)">Move</button>
-  <span class="sep"></span>
-  <button id="zout" title="Zoom out (-)">−</button>
-  <button id="zreset" title="Reset zoom (0)" style="min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums">100%</button>
-  <button id="zin" title="Zoom in (+)">+</button>
-  <span class="sep"></span>
-  <button id="toggle" class="on">Settings</button>
-  <button id="undo">Undo</button>
-  <button id="clear">Clear</button>
-  <button id="save">Export</button>
-</div>
-
 <script>
 (() => {
 const cv = document.getElementById('gl');
 const guide = document.getElementById('guide'), gx = guide.getContext('2d');
 const hint = document.getElementById('hint');
+const stage = document.getElementById('stage');
+let SR = {left:0, top:0}, VW = 1, VH = 1;     // canvas card position and css size
+// Pointer events arrive in window coordinates; the drawing code works in canvas-card coordinates.
+const loc = e => new Proxy(e, {get(t, k){
+  if (k==='clientX') return t.clientX - SR.left;
+  if (k==='clientY') return t.clientY - SR.top;
+  if (k==='getCoalescedEvents') return t.getCoalescedEvents ? () => t.getCoalescedEvents().map(loc) : undefined;
+  const v = t[k]; return typeof v==='function' ? v.bind(t) : v;
+}});
 const gl = cv.getContext('webgl', {preserveDrawingBuffer:true, antialias:false});
 function fail(msg){ document.body.insertAdjacentHTML('beforeend', `<div class="err">${msg}</div>`); }
 if (!gl) { fail('WebGL is not available in this browser.'); return; }
@@ -477,14 +578,15 @@ const history = [];                    // finished strokes, css px: {pts:[{x,y,s
 let cur = null, frozen = 0, tailDirty = false, needRebuild = false;
 
 const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:45, finish:40, detail:35, mode:0,
-  bgs:{type:'solid', solid:'#0c0c0d', g1:'#2a2f3a', g2:'#060607', radial:false, angle:270, grid:false, gap:24}};
+  bgs:{type:'solid', solid:'#ffffff', g1:'#ffffff', g2:'#d8d6cf', radial:false, angle:270, grid:false, gap:24}};
 const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], pen:[20,30], round:[140,180]};
 const kNorm = () => S.merge/100*1.6*V.z;                   // smooth-max radius, in REF units (scales with zoom)
 const profExp = () => 2 - S.prof/100*1.25;                // 2 = round ... 0.75 = sharp ridge
 
 function resize(forceDPR){
   DPR = forceDPR || Math.min(window.devicePixelRatio||1, 2);
-  W = cv.width = Math.round(innerWidth*DPR); H = cv.height = Math.round(innerHeight*DPR);
+  const r = stage.getBoundingClientRect(); SR = {left:r.left, top:r.top}; VW = Math.max(1, r.width); VH = Math.max(1, r.height);
+  W = cv.width = Math.round(VW*DPR); H = cv.height = Math.round(VH*DPR);
   guide.width = W; guide.height = H;
   for (const t of [mainA,mainB,layS,layT]) if (t){ gl.deleteTexture(t.t); gl.deleteFramebuffer(t.f); }
   mainA = makeTarget(W,H); mainB = makeTarget(W,H); layS = makeTarget(W,H); layT = makeTarget(W,H);
@@ -620,6 +722,7 @@ function addPoint(ev){
   tailDirty = true;
 }
 cv.addEventListener('pointerdown', e => {
+  e = loc(e);
   if (e.button > 1) return;
   cv.setPointerCapture(e.pointerId);
   hint.style.opacity = 0;
@@ -633,6 +736,7 @@ cv.addEventListener('pointerdown', e => {
   frozen = 0; tailDirty = true;
 });
 cv.addEventListener('pointermove', e => {
+  e = loc(e);
   if (viewMove(e)) return;
   if (editMode){ editMove(e); return; }
   if (moveMode || cropMode){ moveMove(e); return; }
@@ -649,7 +753,7 @@ function finish(e){
   if (!cur) return;
   drawTail(); commit(); pushUndo(); history.push(cur); cur = null; brush = null;
 }
-cv.addEventListener('pointerup', finish); cv.addEventListener('pointercancel', finish);
+cv.addEventListener('pointerup', e => finish(loc(e))); cv.addEventListener('pointercancel', e => finish(loc(e)));
 
 function drawTail(){
   fill(layT);
@@ -657,13 +761,21 @@ function drawTail(){
   segs(cur, frozen, Math.max(frozen+1, P.length-1), P[P.length-1].s, out);
   drawSegs(layT, symmetrize(cur,out), cur.round); tailDirty = false;
 }
+// guide lines: dark on light backgrounds, light on dark ones
+function bgLight(){
+  const B = S.bgs; if (B.type==='paper' || B.type==='transparent') return true;
+  const c = B.type==='gradient' ? hexRGB(B.g1).map((v,i) => (v+hexRGB(B.g2)[i])/2) : hexRGB(B.solid);
+  return c[0]*.3+c[1]*.5+c[2]*.2 > .5;
+}
+let INK = '0,0,0';
 function drawGuide(){
+  INK = bgLight() ? '0,0,0' : '255,255,255';
   gx.clearRect(0,0,W,H);
   drawSymGuide();
   drawCropGuide();
   drawEditGuide();
   if (!cur || S.smooth === 0) return;
-  gx.strokeStyle = 'rgba(255,255,255,.35)'; gx.lineWidth = DPR; gx.setLineDash([4*DPR,4*DPR]);
+  gx.strokeStyle = `rgba(${INK},.35)`; gx.lineWidth = DPR; gx.setLineDash([4*DPR,4*DPR]);
   const b = toS(brush.x,brush.y), c = toS(cursor.x,cursor.y);
   gx.beginPath(); gx.moveTo(b.x*DPR,b.y*DPR); gx.lineTo(c.x*DPR,c.y*DPR); gx.stroke();
   gx.setLineDash([]); gx.beginPath(); gx.arc(c.x*DPR,c.y*DPR,3*DPR,0,7); gx.stroke();
@@ -710,7 +822,7 @@ function render(t){
 }
 let lastFrameT = 0, hideRef = false, exportOpts = null;
 const hexRGB = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
-function frame(t){ lastFrameT = t; render(t); requestAnimationFrame(frame); }
+function frame(t){ lastFrameT = t; render(t); syncChrome(); requestAnimationFrame(frame); }
 
 /* ================= UI ================= */
 const $ = id => document.getElementById(id);
@@ -730,7 +842,7 @@ function syncBg(){
   $('row-angle').hidden = B.radial; $('g-lin').classList.toggle('on', !B.radial); $('g-rad').classList.toggle('on', B.radial);
   $('v-angle').textContent = B.angle+'°'; $('grid').classList.toggle('on', B.grid);
   $('row-gap').hidden = !B.grid; $('v-gap').textContent = B.gap+' px';
-  document.body.classList.toggle('checker', B.type==='transparent');
+  stage.classList.toggle('checker', B.type==='transparent');
 }
 bgBtns.forEach(b => b.onclick = () => { S.bgs.type = b.dataset.bg; syncBg(); });
 $('bg-solid').oninput = e => S.bgs.solid = e.target.value;
@@ -758,6 +870,7 @@ function setMode(m){
 }
 modeBtns.forEach(b => b.onclick = () => setMode(+b.dataset.m));
 $('toggle').onclick = () => { const p=$('panel'); p.hidden=!p.hidden; $('toggle').classList.toggle('on', !p.hidden); };
+if (matchMedia('(max-width:640px)').matches){ $('panel').hidden = true; $('toggle').classList.remove('on'); }   // phones: canvas first
 // Undo keeps snapshots of the whole drawing, so strokes, edits and deletes all undo the same way.
 const undoStack = [];
 const snap = () => JSON.stringify(history, (k,v) => k==='_cache' ? undefined : v);
@@ -779,14 +892,14 @@ const fmtBtns = chipGroup('exp-fmt','fmt','f',String), expBgBtns = chipGroup('ex
 chipGroup('exp-scale','scale','s',Number); chipGroup('exp-area','area','a',String);
 $('exp-shadow').onchange = e => X.shadow = e.target.checked;
 $('exp-grid').onchange = e => X.grid = e.target.checked;
-function maxScale(){ const lim = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192); return Math.max(1, Math.min(3, Math.floor(lim/Math.max(innerWidth,innerHeight)))); }
+function maxScale(){ const lim = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192); return Math.max(1, Math.min(3, Math.floor(lim/Math.max(VW,VH)))); }
 function expSync(){
   if (X.fmt==='jpg' && X.bg==='transparent'){ X.bg='shown'; }           // JPG has no transparency
   expBgBtns.forEach(b => { b.classList.toggle('on', b.dataset.b===X.bg); b.disabled = X.fmt==='jpg' && b.dataset.b==='transparent'; });
   $('exp-shadow-row').hidden = X.bg!=='transparent';
   const tr = X.bg==='transparent'; $('exp-grid').disabled = tr; $('exp-grid').parentElement.style.opacity = tr ? .4 : 1;
   const sc = Math.min(X.scale, maxScale());
-  $('exp-meta').textContent = (X.area==='full' ? `${Math.round(innerWidth*sc)} × ${Math.round(innerHeight*sc)} px` : `Up to ${Math.round(innerWidth*sc)} × ${Math.round(innerHeight*sc)} px, trimmed to the drawing`)
+  $('exp-meta').textContent = (X.area==='full' ? `${Math.round(VW*sc)} × ${Math.round(VH*sc)} px` : `Up to ${Math.round(VW*sc)} × ${Math.round(VH*sc)} px, trimmed to the drawing`)
     + (sc < X.scale ? ` (${sc}× is the most this device supports)` : '');
 }
 function openExport(){
@@ -844,7 +957,7 @@ async function deliver(blob, filename){
 }
 function toast(msg){
   let t = $('toast');
-  if (!t){ document.body.insertAdjacentHTML('beforeend','<div id="toast" class="glass" style="position:fixed;top:18px;left:50%;transform:translateX(-50%);padding:9px 14px;z-index:30;transition:opacity .4s"></div>'); t=$('toast'); }
+  if (!t){ document.body.insertAdjacentHTML('beforeend','<div id="toast" class="toast"></div>'); t=$('toast'); }
   t.textContent = msg; t.style.opacity = 1; clearTimeout(t._h); t._h = setTimeout(() => t.style.opacity = 0, 2400);
 }
 $('exp-go').onclick = async () => {
@@ -867,8 +980,8 @@ addEventListener('keydown', e => {
   else if (shp && e.key==='Escape') { shp = null; fill(layT); }
   else if (editMode && (e.key==='Delete' || e.key==='Backspace')) { e.preventDefault(); e.shiftKey ? deleteStroke() : deleteAnchor(); }
   else if (editMode && e.key==='Escape') sel = null;
-  else if (e.key==='=' || e.key==='+') zoomAt(V.z*1.25, innerWidth/2, innerHeight/2);
-  else if (e.key==='-') zoomAt(V.z/1.25, innerWidth/2, innerHeight/2);
+  else if (e.key==='=' || e.key==='+') zoomAt(V.z*1.25, VW/2, VH/2);
+  else if (e.key==='-') zoomAt(V.z/1.25, VW/2, VH/2);
   else if (e.key==='0') { V.x = 0; V.y = 0; zoomAt(1, 0, 0); }
   else if (e.key==='s' && saveBtn) save();
   else if (e.key==='[') { S.size=Math.max(6,S.size-4); sync(); }
@@ -876,7 +989,7 @@ addEventListener('keydown', e => {
 });
 /* ---------- symmetry UI ---------- */
 S.sym = {mode:'off', n:8, mirror:false, cx:null, cy:null};
-const symCenter = () => S.sym.cx != null ? {x:S.sym.cx, y:S.sym.cy} : toW(innerWidth/2, innerHeight/2);
+const symCenter = () => S.sym.cx != null ? {x:S.sym.cx, y:S.sym.cy} : toW(VW/2, VH/2);
 const symBtns = [...document.querySelectorAll('[data-s]')];
 symBtns.forEach(b => b.onclick = () => {
   S.sym.mode = b.dataset.s; symBtns.forEach(x => x.classList.toggle('on', x===b));
@@ -890,14 +1003,14 @@ cv.addEventListener('pointerdown', () => { if (cur && !cur.sym){ const c=symCent
 function drawSymGuide(){
   if (S.sym.mode === 'off') return;
   const c = toS(symCenter().x, symCenter().y), cx=c.x*DPR, cy=c.y*DPR, R = Math.hypot(W,H);
-  gx.save(); gx.strokeStyle='rgba(255,255,255,.12)'; gx.lineWidth=DPR; gx.setLineDash([6*DPR,6*DPR]);
+  gx.save(); gx.strokeStyle=`rgba(${INK},.14)`; gx.lineWidth=DPR; gx.setLineDash([6*DPR,6*DPR]);
   gx.beginPath();
   const line = a => { gx.moveTo(cx,cy); gx.lineTo(cx+Math.cos(a)*R, cy+Math.sin(a)*R); };
   if (S.sym.mode==='x'||S.sym.mode==='xy'){ line(-Math.PI/2); line(Math.PI/2); }
   if (S.sym.mode==='y'||S.sym.mode==='xy'){ line(0); line(Math.PI); }
   if (S.sym.mode==='mandala') for (let i=0;i<S.sym.n;i++) line(-Math.PI/2 + 2*Math.PI*i/S.sym.n);
   gx.stroke(); gx.setLineDash([]);
-  gx.fillStyle = moveMode ? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.35)';
+  gx.fillStyle = moveMode ? `rgba(${INK},.9)` : `rgba(${INK},.35)`;
   gx.beginPath(); gx.arc(cx,cy,(moveMode?6:3)*DPR,0,7); gx.fill();
   gx.restore();
 }
@@ -922,8 +1035,8 @@ function loadImage(file){
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);
     ref.img = c; ref.w = c.width; ref.h = c.height;
-    ref.s = Math.min(innerWidth*.7/ref.w, innerHeight*.7/ref.h)/V.z;
-    const c0 = toW(innerWidth/2, innerHeight/2);
+    ref.s = Math.min(VW*.7/ref.w, VH*.7/ref.h)/V.z;
+    const c0 = toW(VW/2, VH/2);
     ref.x = c0.x - ref.w*ref.s/2; ref.y = c0.y - ref.h*ref.s/2;
     ref.crop = [0,0,1,1]; ref.locked = false; refButtons(); URL.revokeObjectURL(url);
     hint.style.opacity = 0;
@@ -970,9 +1083,9 @@ function cropRectS(){               // crop rectangle in screen css px
 function drawCropGuide(){
   if (!cropMode || !ref.img) return;
   const r = cropRectS(), D = DPR;
-  gx.save(); gx.strokeStyle='rgba(255,255,255,.85)'; gx.lineWidth=1.5*D;
+  gx.save(); gx.strokeStyle=`rgba(${INK},.85)`; gx.lineWidth=1.5*D;
   gx.strokeRect(r.x0*D, r.y0*D, (r.x1-r.x0)*D, (r.y1-r.y0)*D);
-  gx.fillStyle='#fff';
+  gx.fillStyle = INK==='0,0,0' ? '#1d1d1f' : '#fff';
   const mx=(r.x0+r.x1)/2, my=(r.y0+r.y1)/2;
   for (const [x,y] of [[r.x0,r.y0],[mx,r.y0],[r.x1,r.y0],[r.x1,my],[r.x1,r.y1],[mx,r.y1],[r.x0,r.y1],[r.x0,my]])
     gx.fillRect((x-4)*D,(y-4)*D,8*D,8*D);
@@ -1029,7 +1142,8 @@ function moveMove(e){
   }
   else { ref.x = w.x-drag.ox; ref.y = w.y-drag.oy; }
 }
-cv.addEventListener('wheel', e => {
+cv.addEventListener('wheel', e0 => {
+  const e = loc(e0); e0.preventDefault();
   e.preventDefault();
   const k = Math.exp(-e.deltaY*(e.ctrlKey ? .01 : .0015));     // ctrlKey = trackpad pinch
   if (moveMode && ref.img && !ref.locked){ const w = toW(e.clientX,e.clientY); scaleRef(k, w.x, w.y); }
@@ -1043,8 +1157,8 @@ function zoomAt(z, sx, sy){
   $('zreset').textContent = Math.round(z*100)+'%';
   needRebuild = true;
 }
-$('zin').onclick  = () => zoomAt(V.z*1.25, innerWidth/2, innerHeight/2);
-$('zout').onclick = () => zoomAt(V.z/1.25, innerWidth/2, innerHeight/2);
+$('zin').onclick  = () => zoomAt(V.z*1.25, VW/2, VH/2);
+$('zout').onclick = () => zoomAt(V.z/1.25, VW/2, VH/2);
 $('zreset').onclick = () => { V.x = 0; V.y = 0; zoomAt(1, 0, 0); };
 let spaceDown = false, pan = null, vpinch = null;
 const touches = new Map();
@@ -1255,6 +1369,7 @@ function deleteStroke(){
   pushUndo(); history.splice(sel.i, 1); sel = null; needRebuild = true;
 }
 cv.addEventListener('dblclick', e => {
+  e = loc(e);
   if (!editMode || !sel) return;
   const st = history[sel.i], A = st.path, h = hitHandle(e.clientX, e.clientY);
   if (h && h.h === 'p'){ sel.a = h.a; deleteAnchor(); return; }
@@ -1444,7 +1559,21 @@ for (const ev of ['keydown','keyup']) addEventListener(ev, e => {
   shpMods = {shift:e.shiftKey, alt:e.altKey}; updateShape();
 });
 
-addEventListener('resize', () => resize());
+/* ---------- bottom dock + header ---------- */
+function setBrush(){ if (shapeMode) setShape(false); if (editMode) setEdit(false); if (moveMode) setMove(false); if (cropMode) setCrop(false); }
+$('brush').onclick = setBrush;
+addEventListener('keydown', e => { if (e.key==='b' && e.target.tagName!=='INPUT' && $('exp').hidden) setBrush(); });
+$('szdn').onclick = () => { S.size = Math.max(6, S.size-2); sync(); };
+$('szup').onclick = () => { S.size = Math.min(80, S.size+2); sync(); };
+const MAT_NAMES = ['Chrome','Gold','Holo','Liquid','Stone'], PRESET_NAMES = {taper:'Taper', uniform:'Uniform', speed:'Speed', calli:'Calligraphy', pen:'Pen pressure', round:'Rounded'};
+const setText = (id, v) => { const el = $(id); v = String(v); if (el.textContent !== v) el.textContent = v; };
+function syncChrome(){           // called every frame; only touches the DOM when something changed
+  $('brush').classList.toggle('on', !shapeMode && !editMode && !moveMode && !cropMode);
+  setText('st-mat', MAT_NAMES[S.mode]); setText('st-brush', shapeMode ? shInfo(SH.kind)[1] : PRESET_NAMES[S.preset]);
+  setText('st-size', S.size); setText('szv', S.size); setText('st-count', history.length); setText('st-zoom', Math.round(V.z*100));
+}
+new ResizeObserver(() => resize()).observe(stage);
+addEventListener('scroll', () => { const r = stage.getBoundingClientRect(); SR = {left:r.left, top:r.top}; });
 sync(); resize(); requestAnimationFrame(frame);
 })();
 </script>

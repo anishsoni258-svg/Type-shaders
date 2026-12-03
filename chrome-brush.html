@@ -96,7 +96,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
   </div>
   <div class="group">
     <h3>Metal</h3>
-    <div class="row"><div class="top"><span>Profile</span><span id="v-prof"></span></div><input id="prof" type="range" min="0" max="100" value="60"><div class="ends"><span>Round</span><span>Ridge</span></div></div>
+    <div class="row"><div class="top"><span>Profile</span><span id="v-prof"></span></div><input id="prof" type="range" min="0" max="100" value="0"><div class="ends"><span>Round</span><span>Ridge</span></div></div>
     <div class="row"><div class="top"><span>Merge</span><span id="v-merge"></span></div><input id="merge" type="range" min="0" max="100" value="45"><div class="ends"><span>Hard cross</span><span>Liquid blob</span></div></div>
     <div class="row"><div class="top"><span>Finish</span><span id="v-finish"></span></div><input id="finish" type="range" min="0" max="100" value="40"><div class="ends"><span>Mirror</span><span>Satin</span></div></div>
     <div class="row"><div class="top"><span>Wear</span><span id="v-wear"></span></div><input id="wear" type="range" min="0" max="100" value="45"><div class="ends"><span>New</span><span>Used</span></div></div>
@@ -475,7 +475,7 @@ let mainA, mainB, layS, layT;          // committed strokes (ping-pong), live st
 const history = [];                    // finished strokes, css px: {pts:[{x,y,s,w}], tin, tout}
 let cur = null, frozen = 0, tailDirty = false, needRebuild = false;
 
-const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:45, finish:40, detail:35, mode:0,
+const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:0, merge:45, wear:45, finish:40, detail:35, mode:0,
   bgs:{type:'solid', solid:'#0c0c0d', g1:'#2a2f3a', g2:'#060607', radial:false, angle:270, grid:false, gap:24}};
 const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], pen:[20,30]};
 const kNorm = () => S.merge/100*1.6*V.z;                   // smooth-max radius, in REF units (scales with zoom)

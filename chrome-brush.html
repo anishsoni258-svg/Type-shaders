@@ -76,6 +76,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
       <button data-p="speed">Speed</button>
       <button data-p="calli">Calligraphy</button>
       <button data-p="pen">Pen pressure</button>
+      <button data-p="round" title="Fully rounded top, no centre ridge, in every material">Rounded</button>
     </div>
   </div>
   <div class="group">
@@ -96,7 +97,7 @@ input[type=range]{width:100%;accent-color:#d6d6dc}
   </div>
   <div class="group">
     <h3>Metal</h3>
-    <div class="row"><div class="top"><span>Profile</span><span id="v-prof"></span></div><input id="prof" type="range" min="0" max="100" value="0"><div class="ends"><span>Round</span><span>Ridge</span></div></div>
+    <div class="row"><div class="top"><span>Profile</span><span id="v-prof"></span></div><input id="prof" type="range" min="0" max="100" value="60"><div class="ends"><span>Round</span><span>Ridge</span></div></div>
     <div class="row"><div class="top"><span>Merge</span><span id="v-merge"></span></div><input id="merge" type="range" min="0" max="100" value="45"><div class="ends"><span>Hard cross</span><span>Liquid blob</span></div></div>
     <div class="row"><div class="top"><span>Finish</span><span id="v-finish"></span></div><input id="finish" type="range" min="0" max="100" value="40"><div class="ends"><span>Mirror</span><span>Satin</span></div></div>
     <div class="row"><div class="top"><span>Wear</span><span id="v-wear"></span></div><input id="wear" type="range" min="0" max="100" value="45"><div class="ends"><span>New</span><span>Used</span></div></div>
@@ -475,9 +476,9 @@ let mainA, mainB, layS, layT;          // committed strokes (ping-pong), live st
 const history = [];                    // finished strokes, css px: {pts:[{x,y,s,w}], tin, tout}
 let cur = null, frozen = 0, tailDirty = false, needRebuild = false;
 
-const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:0, merge:45, wear:45, finish:40, detail:35, mode:0,
+const S = {preset:'taper', size:26, smooth:40, tin:140, tout:180, prof:60, merge:45, wear:45, finish:40, detail:35, mode:0,
   bgs:{type:'solid', solid:'#0c0c0d', g1:'#2a2f3a', g2:'#060607', radial:false, angle:270, grid:false, gap:24}};
-const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], pen:[20,30]};
+const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], pen:[20,30], round:[140,180]};
 const kNorm = () => S.merge/100*1.6*V.z;                   // smooth-max radius, in REF units (scales with zoom)
 const profExp = () => 2 - S.prof/100*1.25;                // 2 = round ... 0.75 = sharp ridge
 
@@ -513,7 +514,7 @@ function segs(st, from, to, total, out){
     }
   }
 }
-function drawSegs(tg, list){
+function drawSegs(tg, list, round){
   const n = list.length/6; if (!n) return;
   const v = new Float32Array(n*48), margin = kNorm()*REF*DPR + 2;
   const Q = [[0,0],[1,0],[0,1],[0,1],[1,0],[1,1]];
@@ -529,7 +530,7 @@ function drawSegs(tg, list){
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER,tg.f); gl.viewport(0,0,W,H);
   gl.useProgram(segP);
-  gl.uniform2f(segP.u('res'),W,H); gl.uniform1f(segP.u('unit'),REF*DPR); gl.uniform1f(segP.u('prof'),profExp()); gl.uniform1f(segP.u('chisel'), S.mode===4 ? .8 : 0);
+  gl.uniform2f(segP.u('res'),W,H); gl.uniform1f(segP.u('unit'),REF*DPR); gl.uniform1f(segP.u('prof'), round ? 2 : profExp()); gl.uniform1f(segP.u('chisel'), S.mode===4 && !round ? .8 : 0);
   gl.bindBuffer(gl.ARRAY_BUFFER,segBuf); gl.bufferData(gl.ARRAY_BUFFER,v,gl.STREAM_DRAW);
   for (const i of [0,1,2]) gl.enableVertexAttribArray(i);
   gl.vertexAttribPointer(0,2,gl.FLOAT,false,32,0);
@@ -583,7 +584,7 @@ function strokeAll(st){
 }
 function rebuild(){            // redraw every stroke: used by undo, clear, resize and metal sliders
   fill(mainA); fill(layS); fill(layT);
-  for (const st of history){ drawSegs(layS, strokeAll(st)); commit(); }
+  for (const st of history){ drawSegs(layS, strokeAll(st), st.round); commit(); }
   if (cur){ frozen = 0; tailDirty = true; }
   if (shp) shpDirty = true;
   needRebuild = false;
@@ -615,7 +616,7 @@ function addPoint(ev){
   // freeze the part of the stroke the end-taper can no longer reach
   const total = P[P.length-1].s, out = [];
   while (frozen+2 < P.length && P[frozen+1].s < total - cur.tout){ segs(cur, frozen, frozen+1, total, out); frozen++; }
-  drawSegs(layS, symmetrize(cur,out));
+  drawSegs(layS, symmetrize(cur,out), cur.round);
   tailDirty = true;
 }
 cv.addEventListener('pointerdown', e => {
@@ -628,7 +629,7 @@ cv.addEventListener('pointerdown', e => {
   if (shapeMode){ shapeDown(e); return; }
   brush = toW(e.clientX, e.clientY); cursor = {...brush};
   wf = S.preset==='pen' ? presetFactor(e,1,0,16) : 1; lastT = e.timeStamp || performance.now();
-  cur = {pts:[{x:brush.x, y:brush.y, s:0, w:S.size*wf}], tin:S.tin, tout:S.tout};
+  cur = {pts:[{x:brush.x, y:brush.y, s:0, w:S.size*wf}], tin:S.tin, tout:S.tout, round:S.preset==='round'};
   frozen = 0; tailDirty = true;
 });
 cv.addEventListener('pointermove', e => {
@@ -654,7 +655,7 @@ function drawTail(){
   fill(layT);
   const P = cur.pts, out = [];
   segs(cur, frozen, Math.max(frozen+1, P.length-1), P[P.length-1].s, out);
-  drawSegs(layT, symmetrize(cur,out)); tailDirty = false;
+  drawSegs(layT, symmetrize(cur,out), cur.round); tailDirty = false;
 }
 function drawGuide(){
   gx.clearRect(0,0,W,H);
@@ -1418,12 +1419,12 @@ function updateShape(){
 }
 function drawShape(){
   fill(layT); shpDirty = false;
-  if (shp && !shp.tiny) drawSegs(layT, strokeAll(shp));
+  if (shp && !shp.tiny) drawSegs(layT, strokeAll(shp), shp.round);
 }
 function shapeDown(e){
   shpA = toW(e.clientX, e.clientY); shpB = {...shpA}; shpMods = {shift:e.shiftKey, alt:e.altKey};
   const c = symCenter();
-  shp = {shape:SH.kind, closed:SH.kind!=='line', tin:0, tout:0, sym:{...S.sym, cx:c.x, cy:c.y}};
+  shp = {shape:SH.kind, closed:SH.kind!=='line', tin:0, tout:0, round:S.preset==='round', sym:{...S.sym, cx:c.x, cy:c.y}};
   updateShape();
 }
 function shapeMove(e){
@@ -1433,7 +1434,7 @@ function shapeMove(e){
 function shapeUp(){
   const s = shp; shp = null;
   if (s.tiny){ fill(layT); return; }
-  fill(layT); drawSegs(layT, strokeAll(s)); commit();
+  fill(layT); drawSegs(layT, strokeAll(s), s.round); commit();
   delete s.tiny; pushUndo(); history.push(s);
 }
 // pressing or releasing Shift / Alt mid-drag updates the shape immediately

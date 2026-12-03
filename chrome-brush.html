@@ -27,7 +27,8 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 #gl{cursor:crosshair}
 #gl.moving{cursor:move}
 #gl.editing{cursor:default}
-#gl.panning{cursor:grab}
+#gl.panning,#gl.hand{cursor:grab}
+#gl.boarding{cursor:crosshair}
 #gl.cropping{cursor:crosshair}
 #guide{pointer-events:none}
 .hint{position:absolute;top:18px;left:20px;right:320px;color:var(--dim);font-size:12px;pointer-events:none;transition:opacity .6s}
@@ -73,6 +74,14 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 .chips button,.btnrow button{padding:7px 12px;font-size:12px;background:rgba(255,255,255,.7);color:var(--ink)}
 .chips button:hover,.btnrow button:hover{background:#fff}
 .chips button.on,.btnrow button.on{background:var(--dark);color:#fff}
+.ablist{display:flex;flex-direction:column;gap:4px}
+.abrow{display:flex;align-items:center;gap:4px;padding:4px 4px 4px 10px;border-radius:14px;background:rgba(255,255,255,.7)}
+.abrow.on{box-shadow:inset 0 0 0 1.5px var(--dark)}
+.abrow input{all:unset;flex:1;min-width:0;font-size:12px;color:var(--ink);cursor:text}
+.abrow .dim{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.abrow button{width:28px;height:28px;display:grid;place-items:center;color:var(--ink)}
+.abrow button:hover{background:var(--chip)}
+.abrow svg{width:15px;height:15px}
 .shapegrid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
 .shapegrid button{display:grid;place-items:center;padding:8px 0;border-radius:14px;background:rgba(255,255,255,.7);color:var(--ink)}
 .shapegrid button:hover{background:#fff}
@@ -119,7 +128,7 @@ input[type=range]{width:100%;accent-color:var(--dark)}
   <main id="stage">
     <canvas id="gl"></canvas>
     <canvas id="guide"></canvas>
-    <div class="hint" id="hint">Draw anywhere · scroll to zoom · space-drag to pan · drop an image to trace · B brush · U shapes · E edit · M move · 1–5 material · [ ] size · ⌘/Ctrl Z undo</div>
+    <div class="hint" id="hint">Infinite canvas · scroll or space-drag to pan · ⌘/Ctrl+scroll or pinch to zoom · Shift+1 fit · B brush · U shapes · A artboard · E edit · H hand · drop an image to trace</div>
     <div class="panel" id="panel">
   <div class="group">
     <h3>Brush</h3>
@@ -147,6 +156,15 @@ input[type=range]{width:100%;accent-color:var(--dark)}
     <div class="row" id="row-depth" hidden><div class="top"><span>Inner radius</span><span id="v-depth"></span></div><input id="depth" type="range" min="15" max="90" value="45"><div class="ends"><span>Spiky</span><span>Blunt</span></div></div>
     <div class="row" id="row-round"><div class="top"><span>Corner roundness</span><span id="v-round"></span></div><input id="round" type="range" min="0" max="100" value="0"></div>
     <p class="note">Turn on Shape (U) and drag on the canvas. Shift keeps proportions or snaps lines and arrows to 45°, Alt draws from the centre. Shapes use the current size, material and symmetry, and Edit gives them anchors. Lines use the taper settings.</p>
+  </div>
+  <div class="group">
+    <h3>Artboards</h3>
+    <div class="chips" id="ab-presets">
+      <button data-ab="1080x1080">Square 1080</button><button data-ab="1080x1350">Portrait 4:5</button>
+      <button data-ab="1080x1920">Story 9:16</button><button data-ab="1920x1080">Landscape 16:9</button>
+    </div>
+    <div id="ab-list" class="ablist"></div>
+    <p class="note">Turn on Artboard (A) and drag on the canvas, or add a preset. Drag an artboard to move it and its corners to resize. Click a row to jump to it. Export saves exactly what's inside.</p>
   </div>
   <div class="group">
     <h3>Metal</h3>
@@ -211,7 +229,9 @@ input[type=range]{width:100%;accent-color:var(--dark)}
       <div class="grp">
         <button id="brush" class="ico tool on" title="Brush (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5c3 0 5-1.6 5-4a2.5 2.5 0 0 0-2.5-2.5c-2.2 0-2.5 3.5-2.5 6.5z"/><path d="M8.2 14.6 19.5 3.5l1 1L9.4 15.8"/></svg></button>
         <button id="shape" class="ico tool" title="Shapes (U)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="10.5" width="10" height="10" rx="1.5"/><circle cx="15.5" cy="8.5" r="5"/></svg></button>
+        <button id="board" class="ico tool" title="Artboard (A)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"/></svg></button>
         <button id="edit" class="ico tool" title="Edit anchor points (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5C8 9 16 15 18.5 5.5"/><rect x="3" y="17" width="4" height="4" rx=".5"/><rect x="17" y="3" width="4" height="4" rx=".5"/></svg></button>
+        <button id="hand" class="ico tool" title="Hand: drag to pan (H, or hold Space)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5M14 10.5V5.5a1.5 1.5 0 0 1 3 0V12M17 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-4.6-2.2L4.3 15a1.5 1.5 0 0 1 2.3-1.9L8 14.6"/></svg></button>
         <button id="move" class="ico tool" title="Move image or symmetry centre (M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9.5 5.5 12 3l2.5 2.5M9.5 18.5 12 21l2.5-2.5M5.5 9.5 3 12l2.5 2.5M18.5 9.5 21 12l-2.5 2.5"/></svg></button>
       </div>
       <i class="dot"></i>
@@ -225,7 +245,7 @@ input[type=range]{width:100%;accent-color:var(--dark)}
       <i class="dot"></i>
       <div class="grp">
         <button id="zout" class="ico sm" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
-        <button id="zreset" class="zr" title="Reset zoom (0)">100%</button>
+        <button id="zreset" class="zr" title="Zoom to fit (Shift+1). Press 0 for 100%">100%</button>
         <button id="zin" class="ico sm" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
       </div>
       <div class="seg">
@@ -249,7 +269,7 @@ input[type=range]{width:100%;accent-color:var(--dark)}
     <div class="group"><span class="lbl">Size</span>
       <div class="chips" id="exp-scale"><button data-s="1">1×</button><button data-s="2" class="on">2×</button><button data-s="3">3×</button></div></div>
     <div class="group"><span class="lbl">Area</span>
-      <div class="chips" id="exp-area"><button data-a="trim" class="on">Trim to drawing</button><button data-a="full">Full canvas</button></div></div>
+      <div class="chips" id="exp-area"></div></div>
     <div class="group"><span class="lbl">File name</span><input type="text" id="exp-name" value="chrome-brush"></div>
     <div class="meta" id="exp-meta"></div>
     <div class="acts"><button id="exp-cancel">Cancel</button><button id="exp-go" class="go">Export</button></div>
@@ -556,9 +576,10 @@ const PRESETS = {taper:[140,180], uniform:[0,0], speed:[40,70], calli:[30,50], p
 const kNorm = () => S.merge/100*1.6*V.z;                   // smooth-max radius, in REF units (scales with zoom)
 const profExp = () => 2 - S.prof/100*1.25;                // 2 = round ... 0.75 = sharp ridge
 
-function resize(forceDPR){
+function resize(forceDPR, fw, fh){
   DPR = forceDPR || Math.min(window.devicePixelRatio||1, 2);
-  const r = stage.getBoundingClientRect(); SR = {left:r.left, top:r.top}; VW = Math.max(1, r.width); VH = Math.max(1, r.height);
+  if (fw){ VW = fw; VH = fh; }
+  else { const r = stage.getBoundingClientRect(); SR = {left:r.left, top:r.top}; VW = Math.max(1, r.width); VH = Math.max(1, r.height); }
   W = cv.width = Math.round(VW*DPR); H = cv.height = Math.round(VH*DPR);
   guide.width = W; guide.height = H;
   for (const t of [mainA,mainB,layS,layT]) if (t){ gl.deleteTexture(t.t); gl.deleteFramebuffer(t.f); }
@@ -702,6 +723,7 @@ cv.addEventListener('pointerdown', e => {
   if (viewDown(e)) return;
   if (editMode){ editDown(e); return; }
   if (moveMode || cropMode){ moveDown(e); return; }
+  if (boardMode){ boardDown(e); return; }
   if (shapeMode){ shapeDown(e); return; }
   brush = toW(e.clientX, e.clientY); cursor = {...brush};
   wf = S.preset==='pen' ? presetFactor(e,1,0,16) : 1; lastT = e.timeStamp || performance.now();
@@ -713,6 +735,7 @@ cv.addEventListener('pointermove', e => {
   if (viewMove(e)) return;
   if (editMode){ editMove(e); return; }
   if (moveMode || cropMode){ moveMove(e); return; }
+  if (boardMode){ boardMove(e); return; }
   if (shapeMode){ shapeMove(e); return; }
   if (!cur) return;
   for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) addPoint(ev);
@@ -722,6 +745,7 @@ function finish(e){
   if (e && pointers.has(e.pointerId)){ pointers.delete(e.pointerId); drag=null; pinch=null; }
   if (e && viewUp(e)) return;
   if (edrag){ edrag = null; return; }
+  if (bdrag){ boardUp(); return; }
   if (shp){ shapeUp(); return; }
   if (!cur) return;
   drawTail(); commit(); pushUndo(); history.push(cur); cur = null; brush = null;
@@ -746,6 +770,7 @@ function drawGuide(){
   gx.clearRect(0,0,W,H);
   drawSymGuide();
   drawCropGuide();
+  drawBoards();
   drawEditGuide();
   if (!cur || S.smooth === 0) return;
   gx.strokeStyle = `rgba(${INK},.35)`; gx.lineWidth = DPR; gx.setLineDash([4*DPR,4*DPR]);
@@ -846,36 +871,59 @@ $('toggle').onclick = () => { const p=$('panel'); p.hidden=!p.hidden; $('toggle'
 if (matchMedia('(max-width:640px)').matches){ $('panel').hidden = true; $('toggle').classList.remove('on'); }   // phones: canvas first
 // Undo keeps snapshots of the whole drawing, so strokes, edits and deletes all undo the same way.
 const undoStack = [];
-const snap = () => JSON.stringify(history, (k,v) => k==='_cache' ? undefined : v);
+const snap = () => JSON.stringify({h:history, b:boards}, (k,v) => k==='_cache' ? undefined : v);
 function pushUndo(){ undoStack.push(snap()); if (undoStack.length > 60) undoStack.shift(); }
 function undo(){
   if (!undoStack.length) return;
-  history.splice(0, history.length, ...JSON.parse(undoStack.pop()));
-  sel = null; needRebuild = true;
+  const o = JSON.parse(undoStack.pop());
+  history.splice(0, history.length, ...o.h); boards.splice(0, boards.length, ...o.b);
+  sel = null; if (bsel && !boards.some(b => b.id===bsel)) bsel = null; abList(); needRebuild = true;
 }
 function clear(){ if (!history.length) return; pushUndo(); history.length = 0; sel = null; needRebuild = true; }
 /* ---------- export ---------- */
-const X = {fmt:'png', bg:'shown', scale:2, area:'trim', shadow:false, grid:false};
+const X = {fmt:'png', bg:'shown', scale:2, area:'drawing', shadow:false, grid:false};
 function chipGroup(id, key, attr, cast){
   const bs=[...$(id).querySelectorAll('button')];
   bs.forEach(b => b.onclick = () => { X[key]=cast(b.dataset[attr]); bs.forEach(x=>x.classList.toggle('on',x===b)); expSync(); });
   return bs;
 }
 const fmtBtns = chipGroup('exp-fmt','fmt','f',String), expBgBtns = chipGroup('exp-bg','bg','b',String);
-chipGroup('exp-scale','scale','s',Number); chipGroup('exp-area','area','a',String);
+chipGroup('exp-scale','scale','s',Number);
 $('exp-shadow').onchange = e => X.shadow = e.target.checked;
 $('exp-grid').onchange = e => X.grid = e.target.checked;
-function maxScale(){ const lim = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192); return Math.max(1, Math.min(3, Math.floor(lim/Math.max(VW,VH)))); }
+// Export works on a world-space rectangle, so it covers the whole infinite canvas, not just the screen.
+const LIM = () => Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192);
+function exportRect(){
+  if (X.area==='view') return {x:-V.x/V.z, y:-V.y/V.z, w:VW/V.z, h:VH/V.z};
+  if (X.area.startsWith('ab:')){ const b = boards.find(b => 'ab:'+b.id===X.area); if (b) return {x:b.x, y:b.y, w:b.w, h:b.h}; }
+  return drawingBounds(50);
+}
+function expScale(R){ return R ? Math.min(X.scale, LIM()/Math.max(R.w, R.h)) : X.scale; }
 function expSync(){
   if (X.fmt==='jpg' && X.bg==='transparent'){ X.bg='shown'; }           // JPG has no transparency
   expBgBtns.forEach(b => { b.classList.toggle('on', b.dataset.b===X.bg); b.disabled = X.fmt==='jpg' && b.dataset.b==='transparent'; });
   $('exp-shadow-row').hidden = X.bg!=='transparent';
   const tr = X.bg==='transparent'; $('exp-grid').disabled = tr; $('exp-grid').parentElement.style.opacity = tr ? .4 : 1;
-  const sc = Math.min(X.scale, maxScale());
-  $('exp-meta').textContent = (X.area==='full' ? `${Math.round(VW*sc)} × ${Math.round(VH*sc)} px` : `Up to ${Math.round(VW*sc)} × ${Math.round(VH*sc)} px, trimmed to the drawing`)
-    + (sc < X.scale ? ` (${sc}× is the most this device supports)` : '');
+  [...$('exp-area').children].forEach(b => b.classList.toggle('on', b.dataset.a===X.area));
+  const R = exportRect(), sc = expScale(R);
+  $('exp-meta').textContent = !R ? 'Nothing drawn yet.' :
+    (X.area==='drawing' ? `Up to ${Math.round(R.w*sc)} × ${Math.round(R.h*sc)} px, trimmed to the drawing` : `${Math.round(R.w*sc)} × ${Math.round(R.h*sc)} px`)
+    + (sc < X.scale ? ` (reduced: the most this device can render)` : '');
+  $('exp-go').disabled = !R;
 }
-function openExport(){
+function buildAreaChips(){
+  const host = $('exp-area');
+  const opts = [['drawing','Whole drawing'], ['view','Visible area'], ...boards.map(b => ['ab:'+b.id, b.name])];
+  host.innerHTML = '';
+  for (const [a, label] of opts){
+    const btn = document.createElement('button'); btn.dataset.a = a; btn.textContent = label;
+    btn.onclick = () => { X.area = a; expSync(); }; host.appendChild(btn);
+  }
+  if (!opts.some(o => o[0]===X.area)) X.area = 'drawing';
+}
+function openExport(area){
+  buildAreaChips();
+  if (area) X.area = area; else if (bsel) X.area = 'ab:'+bsel;
   X.grid = S.bgs.grid; $('exp-grid').checked = X.grid;
   if (S.bgs.type==='transparent'){ X.bg='transparent'; if (X.fmt==='jpg') X.fmt='png'; fmtBtns.forEach(b=>b.classList.toggle('on',b.dataset.f===X.fmt)); }
   expSync(); $('exp').hidden = false; $('exp-go').focus();
@@ -884,36 +932,37 @@ function closeExport(){ $('exp').hidden = true; }
 $('exp-cancel').onclick = closeExport;
 $('exp').addEventListener('pointerdown', e => { if (e.target.id==='exp') closeExport(); });
 
-// Re-render the drawing at the export resolution, read it back, trim, encode.
+// Render a world rectangle at k device px per world px, read it back, trim if asked, encode.
 async function exportImage(){
-  const sc = Math.min(X.scale, maxScale()), wantT = X.bg==='transparent' || S.bgs.type==='transparent' && X.fmt!=='jpg';
-  const saveSel = sel; sel = null;
-  resize(sc);                                   // rebuild every stroke at the export resolution
+  const R = exportRect(); if (!R) return;
+  const k = expScale(R), wantT = X.bg==='transparent' || S.bgs.type==='transparent' && X.fmt!=='jpg';
+  const saveSel = sel, saveV = {...V}; sel = null;
+  V.z = 1; V.x = -R.x; V.y = -R.y;                // world rect origin -> canvas origin, at 100% look
+  resize(k, R.w, R.h);
   hideRef = true;
-  // 1) find the drawing's bounds from a transparent pass without shadow
   let box = {x:0, y:0, w:W, h:H};
-  if (X.area==='trim'){
+  if (X.area==='drawing'){                       // tighten to what was actually drawn
     exportOpts = {transparent:true, shadow:false, grid:false}; render(lastFrameT);
     const px = new Uint8Array(W*H*4); gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,px);
     let x0=W, y0=H, x1=-1, y1=-1;
     for (let y=0;y<H;y++){ const row=y*W*4; for (let x=0;x<W;x++) if (px[row+x*4+3]>8){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } }
     if (x1>=0){
-      const pad = Math.round(28*sc);          // room for the shadow and a little air
+      const pad = Math.round(28*k);
       x0=Math.max(0,x0-pad); x1=Math.min(W-1,x1+pad); y0=Math.max(0,y0-pad); y1=Math.min(H-1,y1+pad);
       box = {x:x0, y:H-1-y1, w:x1-x0+1, h:y1-y0+1};   // readPixels rows start at the bottom
     }
   }
-  // 2) the real render
   exportOpts = {transparent:wantT, shadow:X.shadow, grid:X.grid}; render(lastFrameT);
   const out = document.createElement('canvas'); out.width = box.w; out.height = box.h;
   const o = out.getContext('2d');
   if (X.fmt==='jpg' && wantT){ o.fillStyle='#fff'; o.fillRect(0,0,box.w,box.h); }
   o.drawImage(cv, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
-  // 3) back to the normal view
-  exportOpts = null; hideRef = false; resize(); sel = saveSel; render(lastFrameT);
+  exportOpts = null; hideRef = false; Object.assign(V, saveV); resize(); sel = saveSel; render(lastFrameT);
   const type = {png:'image/png', jpg:'image/jpeg', webp:'image/webp'}[X.fmt];
   const blob = await new Promise(r => out.toBlob(r, type, .95));
-  const name = ($('exp-name').value.trim() || 'chrome-brush').replace(/[\\/:*?"<>|]+/g,'-') + '.' + X.fmt;
+  const ab = X.area.startsWith('ab:') ? boards.find(b => 'ab:'+b.id===X.area) : null;
+  const base = $('exp-name').value.trim() || 'chrome-brush';
+  const name = (ab ? base+'-'+ab.name : base).replace(/[\\/:*?"<>|]+/g,'-') + '.' + X.fmt;
   await deliver(blob, name);
 }
 async function deliver(blob, filename){
@@ -945,17 +994,21 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   if (!$('exp').hidden){ if (e.key==='Escape') closeExport(); return; }
   if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){ e.preventDefault(); undo(); }
-  else if (e.key>='1'&&e.key<='5') setMode(+e.key-1);
+  else if (e.key>='1'&&e.key<='5' && !e.shiftKey) setMode(+e.key-1);
   else if (e.key==='c') clear();
   else if (e.key==='m') setMove(!moveMode);
   else if (e.key==='e') setEdit(!editMode);
   else if (e.key==='u') setShape(!shapeMode);
+  else if (e.key==='a') setBoard(!boardMode);
+  else if (e.key==='h') setHand(!handMode);
+  else if (boardMode && bsel && (e.key==='Delete' || e.key==='Backspace')) { e.preventDefault(); deleteBoard(bsel); }
   else if (shp && e.key==='Escape') { shp = null; fill(layT); }
   else if (editMode && (e.key==='Delete' || e.key==='Backspace')) { e.preventDefault(); e.shiftKey ? deleteStroke() : deleteAnchor(); }
   else if (editMode && e.key==='Escape') sel = null;
   else if (e.key==='=' || e.key==='+') zoomAt(V.z*1.25, VW/2, VH/2);
   else if (e.key==='-') zoomAt(V.z/1.25, VW/2, VH/2);
-  else if (e.key==='0') { V.x = 0; V.y = 0; zoomAt(1, 0, 0); }
+  else if (e.key==='0') zoomAt(1, VW/2, VH/2);
+  else if (e.key==='!' || (e.shiftKey && e.code==='Digit1')) zoomFit();
   else if (e.key==='s' && saveBtn) save();
   else if (e.key==='[') { S.size=Math.max(6,S.size-4); sync(); }
   else if (e.key===']') { S.size=Math.min(80,S.size+4); sync(); }
@@ -963,7 +1016,7 @@ addEventListener('keydown', e => {
 /* ---------- symmetry UI ---------- */
 S.sym = {mode:'off', n:8, mirror:false, cx:null, cy:null};
 const symCenter = () => S.sym.cx != null ? {x:S.sym.cx, y:S.sym.cy} : toW(VW/2, VH/2);
-const symBtns = [...document.querySelectorAll('[data-s]')];
+const symBtns = [...document.querySelectorAll('#syms [data-s]')];   // scoped: export size buttons also use data-s
 symBtns.forEach(b => b.onclick = () => {
   S.sym.mode = b.dataset.s; symBtns.forEach(x => x.classList.toggle('on', x===b));
   $('segRow').hidden = $('kaleRow').hidden = S.sym.mode !== 'mandala';
@@ -1045,6 +1098,7 @@ function setCrop(on){
   if (on && moveMode) setMove(false);
   if (on && editMode) setEdit(false);
   if (on && shapeMode) setShape(false);
+  if (on) exclusive('crop');
 }
 $('crop').onclick = () => setCrop(!cropMode);
 $('uncrop').onclick = () => { ref.crop = [0,0,1,1]; };
@@ -1073,7 +1127,7 @@ addEventListener('drop', e => { e.preventDefault(); dropOff(); loadImage(e.dataT
 /* ---------- move mode: drag image / symmetry centre, wheel or pinch to scale ---------- */
 let moveMode = false, drag = null, pinch = null;
 const pointers = new Map();
-function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); if (on && cropMode) setCrop(false); if (on && editMode) setEdit(false); if (on && shapeMode) setShape(false); }
+function setMove(on){ moveMode = on; $('move').classList.toggle('on', on); cv.classList.toggle('moving', on); if (on && cropMode) setCrop(false); if (on && editMode) setEdit(false); if (on && shapeMode) setShape(false); if (on) exclusive('move'); }
 $('move').onclick = () => setMove(!moveMode);
 function moveDown(e){
   pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
@@ -1117,22 +1171,24 @@ function moveMove(e){
 }
 cv.addEventListener('wheel', e0 => {
   const e = loc(e0); e0.preventDefault();
-  e.preventDefault();
-  const k = Math.exp(-e.deltaY*(e.ctrlKey ? .01 : .0015));     // ctrlKey = trackpad pinch
+  const unit = e.deltaMode===1 ? 16 : e.deltaMode===2 ? VH : 1, dx = e.deltaX*unit, dy = e.deltaY*unit;
+  // ctrlKey is also what a trackpad pinch reports; big steps are a mouse wheel notch
+  const k = Math.exp(-dy*(Math.abs(dy) < 50 ? .01 : .0015));
   if (moveMode && ref.img && !ref.locked){ const w = toW(e.clientX,e.clientY); scaleRef(k, w.x, w.y); }
-  else zoomAt(V.z*k, e.clientX, e.clientY);
+  else if (e.ctrlKey || e.metaKey) zoomAt(V.z*k, e.clientX, e.clientY);
+  else { V.x -= e.shiftKey && !dx ? dy : dx; V.y -= e.shiftKey && !dx ? 0 : dy; needRebuild = true; }   // infinite canvas: scroll pans
 }, {passive:false});
 
 /* ---------- canvas zoom & pan ---------- */
 function zoomAt(z, sx, sy){
-  z = Math.min(8, Math.max(.25, z));
+  z = Math.min(8, Math.max(.1, z));
   V.x = sx-(sx-V.x)*(z/V.z); V.y = sy-(sy-V.y)*(z/V.z); V.z = z;
   $('zreset').textContent = Math.round(z*100)+'%';
   needRebuild = true;
 }
 $('zin').onclick  = () => zoomAt(V.z*1.25, VW/2, VH/2);
 $('zout').onclick = () => zoomAt(V.z/1.25, VW/2, VH/2);
-$('zreset').onclick = () => { V.x = 0; V.y = 0; zoomAt(1, 0, 0); };
+$('zreset').onclick = () => zoomFit();
 let spaceDown = false, pan = null, vpinch = null;
 const touches = new Map();
 addEventListener('keydown', e => { if (e.code==='Space' && e.target.tagName!=='INPUT' && e.target.tagName!=='BUTTON'){ e.preventDefault(); spaceDown = true; cv.classList.add('panning'); } });
@@ -1147,13 +1203,13 @@ function viewDown(e){
     vpinch = {d:Math.hypot(a.x-b.x,a.y-b.y), z:V.z, mx:(a.x+b.x)/2, my:(a.y+b.y)/2, vx:V.x, vy:V.y};
     return true;
   }
-  if (spaceDown || e.button === 1){ pan = {id:e.pointerId, sx:e.clientX, sy:e.clientY, vx:V.x, vy:V.y}; return true; }
+  if (spaceDown || e.button === 1 || (handMode && e.button === 0)){ pan = {id:e.pointerId, sx:e.clientX, sy:e.clientY, vx:V.x, vy:V.y}; return true; }
   return false;
 }
 function viewMove(e){
   if (touches.has(e.pointerId)) touches.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if (vpinch && touches.size === 2){
-    const [a,b] = [...touches.values()], z = Math.min(8, Math.max(.25, vpinch.z*Math.hypot(a.x-b.x,a.y-b.y)/vpinch.d));
+    const [a,b] = [...touches.values()], z = Math.min(8, Math.max(.1, vpinch.z*Math.hypot(a.x-b.x,a.y-b.y)/vpinch.d));
     const mx = (a.x+b.x)/2, my = (a.y+b.y)/2;
     V.z = z; V.x = mx-(vpinch.mx-vpinch.vx)*(z/vpinch.z); V.y = my-(vpinch.my-vpinch.vy)*(z/vpinch.z);
     $('zreset').textContent = Math.round(z*100)+'%'; needRebuild = true; return true;
@@ -1174,7 +1230,7 @@ function viewUp(e){
 let editMode = false, sel = null, edrag = null;   // sel = {i: stroke index, a: anchor index or -1}
 function setEdit(on){
   editMode = on; $('edit').classList.toggle('on', on); cv.classList.toggle('editing', on);
-  if (on){ if (moveMode) setMove(false); if (cropMode) setCrop(false); if (shapeMode) setShape(false); } else sel = null;
+  if (on){ if (moveMode) setMove(false); if (cropMode) setCrop(false); if (shapeMode) setShape(false); exclusive('edit'); } else sel = null;
 }
 $('edit').onclick = () => setEdit(!editMode);
 
@@ -1396,7 +1452,7 @@ let shapeMode = false, shp = null, shpDirty = false, shpA = null, shpB = null, s
 const SH = {kind:'rect', sides:7, points:5, depth:45, round:0};
 function setShape(on){
   shapeMode = on; $('shape').classList.toggle('on', on);
-  if (on){ if (editMode) setEdit(false); if (moveMode) setMove(false); if (cropMode) setCrop(false); }
+  if (on){ if (editMode) setEdit(false); if (moveMode) setMove(false); if (cropMode) setCrop(false); exclusive('shape'); }
   else if (shp){ shp = null; fill(layT); }
 }
 $('shape').onclick = () => setShape(!shapeMode);
@@ -1532,15 +1588,164 @@ for (const ev of ['keydown','keyup']) addEventListener(ev, e => {
   shpMods = {shift:e.shiftKey, alt:e.altKey}; updateShape();
 });
 
+/* ---------- hand tool, zoom to fit ---------- */
+let handMode = false;
+function setHand(on){ handMode = on; $('hand').classList.toggle('on', on); cv.classList.toggle('hand', on); if (on) exclusive('hand'); }
+$('hand').onclick = () => setHand(!handMode);
+function exclusive(keep){       // only one tool at a time
+  if (keep!=='shape' && shapeMode) setShape(false);
+  if (keep!=='edit' && editMode) setEdit(false);
+  if (keep!=='move' && moveMode) setMove(false);
+  if (keep!=='crop' && cropMode) setCrop(false);
+  if (keep!=='board' && boardMode) setBoard(false);
+  if (keep!=='hand' && handMode) setHand(false);
+}
+// world-space bounds of everything drawn (symmetry copies included), padded
+function drawingBounds(pad){
+  let x0=1e9, y0=1e9, x1=-1e9, y1=-1e9; const D = DPR*V.z;
+  for (const st of history){
+    const c = strokeAll(st);
+    for (let i=0;i<c.length;i+=3){ const r = c[i+2]/D, x = (c[i]/DPR-V.x)/V.z, y = (c[i+1]/DPR-V.y)/V.z;
+      x0=Math.min(x0,x-r); x1=Math.max(x1,x+r); y0=Math.min(y0,y-r); y1=Math.max(y1,y+r); }
+  }
+  if (x1 < x0) return null;
+  return {x:x0-pad, y:y0-pad, w:x1-x0+2*pad, h:y1-y0+2*pad};
+}
+function frameRect(R, margin){
+  const z = Math.min(8, Math.max(.1, Math.min((VW-2*margin)/R.w, (VH-2*margin-90)/R.h)));
+  V.z = z; V.x = VW/2-(R.x+R.w/2)*z; V.y = (VH-90)/2-(R.y+R.h/2)*z; needRebuild = true;
+}
+function zoomFit(){
+  let R = drawingBounds(20);
+  for (const b of boards) R = R ? {x:Math.min(R.x,b.x), y:Math.min(R.y,b.y), w:Math.max(R.x+R.w,b.x+b.w)-Math.min(R.x,b.x), h:Math.max(R.y+R.h,b.y+b.h)-Math.min(R.y,b.y)} : {x:b.x, y:b.y, w:b.w, h:b.h};
+  if (!R){ V.z = 1; V.x = 0; V.y = 0; needRebuild = true; return; }
+  frameRect(R, 60);
+}
+
+/* ---------- artboards: world-space frames you can export one by one ---------- */
+const boards = [];          // {id, name, x, y, w, h} in world px
+let boardMode = false, bsel = null, bdrag = null, boardSeq = 0;
+const svgI = d => '<svg viewBox="0 0 24 24" aria-hidden="true">'+d+'</svg>';
+function setBoard(on){ boardMode = on; $('board').classList.toggle('on', on); cv.classList.toggle('boarding', on); if (on) exclusive('board'); }
+$('board').onclick = () => setBoard(!boardMode);
+function newBoard(x, y, w, h){ boardSeq++; const b = {id:'b'+Date.now().toString(36)+boardSeq, name:'Artboard '+(boards.length+1), x, y, w, h}; boards.push(b); return b; }
+function deleteBoard(id){ pushUndo(); boards.splice(boards.findIndex(b => b.id===id), 1); if (bsel===id) bsel = null; abList(); }
+function labelBox(b){            // label sits just above the top-left corner, in screen px
+  const p = toS(b.x, b.y); gx.font = `500 ${12*DPR}px Manrope, system-ui, sans-serif`;
+  const w = gx.measureText(b.name).width/DPR + 6;
+  return {x:p.x, y:p.y-20, w, h:18};
+}
+function boardHit(sx, sy){
+  const sb = boards.find(b => b.id===bsel);
+  if (sb){
+    const a = toS(sb.x, sb.y), c = toS(sb.x+sb.w, sb.y+sb.h);
+    for (const [hx, hy, cx, cy] of [[a.x,a.y,-1,-1],[c.x,a.y,1,-1],[a.x,c.y,-1,1],[c.x,c.y,1,1]])
+      if (Math.abs(sx-hx) < 9 && Math.abs(sy-hy) < 9) return {b:sb, corner:[cx,cy]};
+  }
+  for (let i=boards.length-1;i>=0;i--){
+    const b = boards[i], L = labelBox(b), a = toS(b.x, b.y), c = toS(b.x+b.w, b.y+b.h);
+    if ((sx>=L.x && sx<=L.x+L.w && sy>=L.y && sy<=L.y+L.h) || (sx>=a.x && sx<=c.x && sy>=a.y && sy<=c.y)) return {b};
+  }
+  return null;
+}
+function boardDown(e){
+  const h = boardHit(e.clientX, e.clientY), w = toW(e.clientX, e.clientY);
+  if (h){
+    bsel = h.b.id;
+    bdrag = h.corner ? {b:h.b, corner:h.corner, o:{...h.b}, saved:false} : {b:h.b, move:true, ox:w.x-h.b.x, oy:w.y-h.b.y, saved:false};
+  } else {
+    pushUndo();
+    const b = newBoard(w.x, w.y, 0, 0); bsel = b.id;
+    bdrag = {b, create:true, ax:w.x, ay:w.y, saved:true};
+  }
+  abList();
+}
+function boardMove(e){
+  if (!bdrag) return;
+  const w = toW(e.clientX, e.clientY), b = bdrag.b;
+  if (!bdrag.saved){ pushUndo(); bdrag.saved = true; }
+  if (bdrag.create){
+    let dx = w.x-bdrag.ax, dy = w.y-bdrag.ay;
+    if (e.shiftKey){ const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = (dx<0?-1:1)*m; dy = (dy<0?-1:1)*m; }
+    b.x = Math.min(bdrag.ax, bdrag.ax+dx); b.y = Math.min(bdrag.ay, bdrag.ay+dy); b.w = Math.abs(dx); b.h = Math.abs(dy);
+  } else if (bdrag.move){ b.x = w.x-bdrag.ox; b.y = w.y-bdrag.oy; }
+  else {
+    const o = bdrag.o, [cx, cy] = bdrag.corner, min = 16;
+    const fx = cx<0 ? o.x+o.w : o.x, fy = cy<0 ? o.y+o.h : o.y;          // the opposite, fixed corner
+    let nx = w.x, ny = w.y;
+    if (cx<0) nx = Math.min(nx, fx-min); else nx = Math.max(nx, fx+min);
+    if (cy<0) ny = Math.min(ny, fy-min); else ny = Math.max(ny, fy+min);
+    b.x = Math.min(fx, nx); b.w = Math.abs(nx-fx); b.y = Math.min(fy, ny); b.h = Math.abs(ny-fy);
+  }
+  b.x = Math.round(b.x); b.y = Math.round(b.y); b.w = Math.round(b.w); b.h = Math.round(b.h);
+  abList(true);
+}
+function boardUp(){
+  const d = bdrag; bdrag = null;
+  if (d.create && (d.b.w < 8 || d.b.h < 8)){       // a click, not a drag: drop it
+    boards.splice(boards.indexOf(d.b), 1); undoStack.pop(); bsel = null;
+  }
+  abList();
+}
+function drawBoards(){
+  if (!boards.length) return;
+  const D = DPR;
+  gx.save(); gx.font = `500 ${12*D}px Manrope, system-ui, sans-serif`; gx.textBaseline = 'alphabetic';
+  for (const b of boards){
+    const a = toS(b.x, b.y), c = toS(b.x+b.w, b.y+b.h), on = b.id===bsel;
+    gx.lineWidth = (on ? 1.5 : 1)*D; gx.strokeStyle = on ? (INK==='0,0,0' ? '#1d1d1f' : '#fff') : `rgba(${INK},.28)`;
+    gx.strokeRect(a.x*D, a.y*D, (c.x-a.x)*D, (c.y-a.y)*D);
+    gx.fillStyle = on ? (INK==='0,0,0' ? '#1d1d1f' : '#fff') : `rgba(${INK},.5)`;
+    gx.fillText(b.name, a.x*D, (a.y-6)*D);
+    const nw = gx.measureText(b.name).width;
+    gx.fillStyle = `rgba(${INK},.35)`; gx.fillText(`  ${b.w} × ${b.h}`, a.x*D+nw, (a.y-6)*D);
+    if (on && boardMode){
+      gx.fillStyle = '#fff'; gx.strokeStyle = '#1d1d1f'; gx.lineWidth = 1.2*D;
+      for (const [x, y] of [[a.x,a.y],[c.x,a.y],[a.x,c.y],[c.x,c.y]]){ gx.fillRect((x-4)*D,(y-4)*D,8*D,8*D); gx.strokeRect((x-4)*D,(y-4)*D,8*D,8*D); }
+    }
+  }
+  gx.restore();
+}
+// panel list: rename, jump to, export, delete
+function abList(sizesOnly){
+  const host = $('ab-list');
+  if (sizesOnly && host.children.length===boards.length){
+    boards.forEach((b, i) => { host.children[i].querySelector('.dim').textContent = `${b.w} × ${b.h}`; host.children[i].classList.toggle('on', b.id===bsel); });
+    return;
+  }
+  host.innerHTML = '';
+  for (const b of boards){
+    const row = document.createElement('div'); row.className = 'abrow' + (b.id===bsel ? ' on' : '');
+    row.innerHTML = `<input aria-label="Artboard name"><span class="dim">${b.w} × ${b.h}</span>`
+      + `<button title="Export this artboard">${svgI('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/>')}</button>`
+      + `<button title="Delete artboard">${svgI('<path d="M6 6l12 12M18 6 6 18"/>')}</button>`;
+    const inp = row.querySelector('input'); inp.value = b.name;
+    inp.onchange = () => { b.name = inp.value.trim() || b.name; inp.value = b.name; };
+    inp.onfocus = () => { bsel = b.id; abList(true); };
+    row.onclick = e => { if (e.target.closest('button') || e.target===inp) return; bsel = b.id; frameRect(b, 80); abList(true); };
+    const [ex, del] = row.querySelectorAll('button');
+    ex.onclick = () => { bsel = b.id; openExport('ab:'+b.id); };
+    del.onclick = () => deleteBoard(b.id);
+    host.appendChild(row);
+  }
+}
+document.querySelectorAll('[data-ab]').forEach(btn => btn.onclick = () => {
+  const [w, h] = btn.dataset.ab.split('x').map(Number), c = toW(VW/2, (VH-90)/2);
+  pushUndo();
+  const b = newBoard(Math.round(c.x-w/2), Math.round(c.y-h/2), w, h); b.name = btn.textContent.split(' ')[0] + ' ' + (boards.length);
+  bsel = b.id; frameRect(b, 80); abList();
+});
+
 /* ---------- bottom dock + header ---------- */
-function setBrush(){ if (shapeMode) setShape(false); if (editMode) setEdit(false); if (moveMode) setMove(false); if (cropMode) setCrop(false); }
+function setBrush(){ if (shapeMode) setShape(false); if (editMode) setEdit(false); if (moveMode) setMove(false); if (cropMode) setCrop(false); exclusive(null); }
 $('brush').onclick = setBrush;
 addEventListener('keydown', e => { if (e.key==='b' && e.target.tagName!=='INPUT' && $('exp').hidden) setBrush(); });
 $('szdn').onclick = () => { S.size = Math.max(6, S.size-2); sync(); };
 $('szup').onclick = () => { S.size = Math.min(80, S.size+2); sync(); };
 const setText = (id, v) => { const el = $(id); v = String(v); if (el.textContent !== v) el.textContent = v; };
 function syncChrome(){           // called every frame; only touches the DOM when something changed
-  $('brush').classList.toggle('on', !shapeMode && !editMode && !moveMode && !cropMode);
+  $('brush').classList.toggle('on', !shapeMode && !editMode && !moveMode && !cropMode && !boardMode && !handMode);
+  setText('zreset', Math.round(V.z*100)+'%');
   setText('szv', S.size);
 }
 new ResizeObserver(() => resize()).observe(stage);

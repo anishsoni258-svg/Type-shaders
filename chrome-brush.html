@@ -10,7 +10,9 @@
 :root{--frame:#565656;--surface:#e7e6e1;--card:#ffffff;--ink:#1d1d1f;--dim:#8a8984;--line:rgba(0,0,0,.08);--chip:#f1f0ec;--dark:#2a2a2a;--lime:#eef34a;color-scheme:light}
 *{box-sizing:border-box;margin:0}
 [hidden]{display:none!important}
-html,body{height:100%;overflow:hidden;background:var(--frame);color:var(--ink);font:13px/1.3 "Manrope",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+input[type=text],.abrow input{-webkit-user-select:text;user-select:text}
+#stage canvas{-webkit-user-drag:none}
+html,body{height:100%;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;background:var(--frame);color:var(--ink);font:13px/1.3 "Manrope",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 button{all:unset;cursor:pointer;border-radius:999px;color:var(--dim);transition:background .15s,color .15s;-webkit-tap-highlight-color:transparent}
 button:hover{color:var(--ink)}
 button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
@@ -362,6 +364,8 @@ const segP = prog(
 
 const fillP = prog(VS_FULL, `precision highp float; uniform float v; void main(){ gl_FragColor=vec4(vec3(v),1.); }`);
 
+const copyP = prog(VS_FULL, `precision highp float; varying vec2 uv; uniform sampler2D src; void main(){ gl_FragColor=texture2D(src,uv); }`);
+
 const commitP = prog(VS_FULL, `precision highp float; varying vec2 uv;
  uniform sampler2D m, s, t; uniform float k; ${SMAX}
  void main(){ float a=texture2D(m,uv).r, b=max(texture2D(s,uv).r,texture2D(t,uv).r);
@@ -587,6 +591,7 @@ const kNorm = () => S.merge/100*1.6*V.z;                   // smooth-max radius,
 const profExp = () => 2 - S.prof/100*1.25;                // 2 = round ... 0.75 = sharp ridge
 
 function resize(forceDPR, fw, fh){
+  if (typeof wake==='function') wake();
   DPR = forceDPR || Math.min(window.devicePixelRatio||1, 2);
   if (fw){ VW = fw; VH = fh; }
   else { const r = stage.getBoundingClientRect(); SR = {left:r.left, top:r.top}; VW = Math.max(1, r.width); VH = Math.max(1, r.height); }
@@ -688,9 +693,31 @@ function strokeAll(st){
   const src = st.path ? {pts:pathPts(st), tin:st.tin, tout:st.tout} : st;
   const o=[], P=src.pts; segs(src,0,Math.max(1,P.length-1),P[P.length-1].s,o); return symmetrize(st,o);
 }
-function rebuild(){            // redraw every stroke: used by undo, clear, resize and metal sliders
+// Device-px box a stroke can affect (capsules + smooth-merge reach), clipped to the canvas; null when off-screen.
+function capBox(list){
+  const m = kNorm()*REF*DPR + 4; let x0=1e9, y0=1e9, x1=-1e9, y1=-1e9;
+  for (let i=0;i<list.length;i+=3){ const r = list[i+2]+m;
+    if (list[i]-r<x0) x0=list[i]-r; if (list[i]+r>x1) x1=list[i]+r; if (list[i+1]-r<y0) y0=list[i+1]-r; if (list[i+1]+r>y1) y1=list[i+1]+r; }
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(W, Math.ceil(x1)); y1 = Math.min(H, Math.ceil(y1));
+  return x1>x0 && y1>y0 ? {x:x0, y:H-y1, w:x1-x0, h:y1-y0} : null;     // GL rows count from the bottom
+}
+// Merge one stroke into main inside box only: smoothmax into mainB, copy that patch back to mainA, clear the patch of layS.
+function commitBox(box){
+  gl.enable(gl.SCISSOR_TEST); gl.scissor(box.x, box.y, box.w, box.h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, mainB.f); gl.viewport(0,0,W,H); gl.disable(gl.BLEND);
+  gl.useProgram(commitP); bindLayers(commitP); gl.uniform1f(commitP.u('k'), kNorm()); drawFull();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, mainA.f);
+  gl.useProgram(copyP); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, mainB.t); gl.uniform1i(copyP.u('src'), 0); drawFull();
+  fill(layS);
+  gl.disable(gl.SCISSOR_TEST);
+}
+function rebuild(){            // redraw every stroke: used by undo, clear, resize, pan/zoom and metal sliders
   fill(mainA); fill(layS); fill(layT);
-  for (const st of history){ drawSegs(layS, strokeAll(st), st.round); commit(); }
+  for (const st of history){
+    const list = strokeAll(st), box = capBox(list);
+    if (!box) continue;                           // entirely off-screen: nothing to draw
+    drawSegs(layS, list, st.round); commitBox(box);
+  }
   if (cur){ frozen = 0; tailDirty = true; }
   if (shp) shpDirty = true;
   needRebuild = false;
@@ -726,6 +753,8 @@ function addPoint(ev){
   tailDirty = true;
 }
 cv.addEventListener('pointerdown', e => {
+  e.preventDefault();                                   // never start a text selection or drag from the canvas
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   e = loc(e);
   if (e.button > 1) return;
   cv.setPointerCapture(e.pointerId);
@@ -797,7 +826,8 @@ function render(t){
   if (cur && tailDirty) drawTail();
   if (shp && shpDirty) drawShape();
   drawGuide();
-  mx += (tmx-mx)*.06; my += (tmy-my)*.06;
+  mx += (tmx-mx)*easeK; my += (tmy-my)*easeK;
+  if (Math.abs(tmx-mx) < 2e-3 && Math.abs(tmy-my) < 2e-3){ mx = tmx; my = tmy; }
   gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H); gl.disable(gl.BLEND);
   gl.useProgram(showP); bindLayers(showP);
   const u = showP.u;
@@ -830,7 +860,20 @@ function render(t){
 }
 let lastFrameT = 0, hideRef = false, exportOpts = null;
 const hexRGB = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
-function frame(t){ lastFrameT = t; render(t); syncChrome(); requestAnimationFrame(frame); }
+// Draw on demand: input, drawing, view changes and the easing reflections wake the renderer; idle costs nothing.
+// The shader clock only advances while drawing frames, so reflections never jump after a pause.
+let wakeUntil = 0, lastDraw = 0, animT = 0, easeK = .06;
+function wake(ms){ wakeUntil = Math.max(wakeUntil, performance.now() + (ms || 250)); }
+for (const ev of ['pointermove','pointerdown','pointerup','wheel','keydown','keyup','input','change','click','focus'])
+  addEventListener(ev, () => wake(), {capture:true, passive:true});
+function frame(t){
+  const easing = Math.abs(tmx-mx) > 2e-3 || Math.abs(tmy-my) > 2e-3;
+  const busy = needRebuild || cur || shp || bdrag || easing || t < wakeUntil;
+  const liquid = S.mode===3 && t-lastDraw > 33;            // Liquid ripple keeps moving, at 30 fps
+  if (busy || liquid){ easeK = 1-Math.exp(-Math.min(100, t-lastDraw)/260); animT += Math.min(50, t-lastDraw); lastDraw = t; lastFrameT = animT; render(animT); }
+  else if (!lastDraw) lastDraw = t;
+  syncChrome(); requestAnimationFrame(frame);
+}
 
 /* ================= UI ================= */
 const $ = id => document.getElementById(id);
@@ -1076,7 +1119,7 @@ function loadImage(file){
     ref.s = Math.min(VW*.7/ref.w, VH*.7/ref.h)/V.z;
     const c0 = toW(VW/2, VH/2);
     ref.x = c0.x - ref.w*ref.s/2; ref.y = c0.y - ref.h*ref.s/2;
-    ref.crop = [0,0,1,1]; ref.locked = false; refButtons(); URL.revokeObjectURL(url);
+    ref.crop = [0,0,1,1]; ref.locked = false; refButtons(); URL.revokeObjectURL(url); wake();
     hint.style.opacity = 0;
   };
   img.src = url;
@@ -1779,8 +1822,11 @@ function syncChrome(){           // called every frame; only touches the DOM whe
   setText('szv', S.size);
 }
 new ResizeObserver(() => resize()).observe(stage);
+addEventListener('selectstart', e => { if (!e.target.closest || !e.target.closest('input,textarea')) e.preventDefault(); });
+addEventListener('dragstart', e => e.preventDefault());
 addEventListener('scroll', () => { const r = stage.getBoundingClientRect(); SR = {left:r.left, top:r.top}; });
 sync(); resize(); requestAnimationFrame(frame);
+if (document.fonts) document.fonts.ready.then(() => wake());   // artboard labels use the web font
 })();
 </script>
 </body>

@@ -52,8 +52,6 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 .mat.on{background:var(--dark);color:#fff}
 .sw{width:14px;height:14px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
 .sw0{background:linear-gradient(160deg,#fff 10%,#9aa0a8 50%,#f2f3f5 62%,#5b6068)}
-.sw1{background:linear-gradient(160deg,#fff3c4 10%,#c99a3c 50%,#ffe9a6 62%,#7c5717)}
-.sw2{background:conic-gradient(from 40deg,#ff6fd8,#6fd3ff,#8bff8a,#ffe66f,#ff6fd8)}
 .sw3{background:radial-gradient(circle at 35% 30%,#fff 0 15%,#a9b6bd 45%,#4f5b62)}
 .sw4{background:radial-gradient(circle at 40% 35%,#d4d1ca,#8c8981)}
 .num{display:flex;flex-direction:column;align-items:center;min-width:34px;font-size:15px;font-variant-numeric:tabular-nums}
@@ -82,11 +80,19 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 .abrow button{width:28px;height:28px;display:grid;place-items:center;color:var(--ink)}
 .abrow button:hover{background:var(--chip)}
 .abrow svg{width:15px;height:15px}
-.shapegrid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
-.shapegrid button{display:grid;place-items:center;padding:8px 0;border-radius:14px;background:rgba(255,255,255,.7);color:var(--ink)}
-.shapegrid button:hover{background:#fff}
-.shapegrid button.on{background:var(--lime)}
-.shapegrid svg{width:22px;height:22px}
+.split{display:flex;align-items:center;flex:none}
+.caret{width:18px;height:40px;display:grid;place-items:center;color:var(--dim);border-radius:10px}
+.caret svg{width:14px;height:14px;transition:transform .18s}
+.caret[aria-expanded=true]{color:var(--ink)}
+.caret[aria-expanded=true] svg{transform:rotate(180deg)}
+.shmenu{position:fixed;z-index:12;min-width:230px;padding:8px;background:#232323;border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.28);display:flex;flex-direction:column}
+.shmenu button{display:grid;grid-template-columns:22px 24px 1fr auto;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;color:#f2f2f2;font-size:15px}
+.shmenu button:hover,.shmenu button:focus-visible{background:rgba(255,255,255,.08);color:#fff;outline:none}
+.shmenu .ck{opacity:0}
+.shmenu button[aria-checked=true] .ck{opacity:1}
+.shmenu svg{width:20px;height:20px}
+.shmenu .ck svg{width:16px;height:16px}
+.shmenu kbd{font:inherit;font-size:14px;color:#9a9a9a;padding-left:18px}
 .clrs{display:flex;gap:14px;flex-wrap:wrap}
 .clrs label{display:flex;gap:8px;align-items:center;color:var(--dim)}
 input[type=color]{width:34px;height:24px;border:1px solid var(--line);border-radius:8px;background:none;padding:0;cursor:pointer}
@@ -128,7 +134,7 @@ input[type=range]{width:100%;accent-color:var(--dark)}
   <main id="stage">
     <canvas id="gl"></canvas>
     <canvas id="guide"></canvas>
-    <div class="hint" id="hint">Infinite canvas · scroll or space-drag to pan · ⌘/Ctrl+scroll or pinch to zoom · Shift+1 fit · B brush · U shapes · A artboard · E edit · H hand · drop an image to trace</div>
+    <div class="hint" id="hint">Infinite canvas · scroll or space-drag to pan · ⌘/Ctrl+scroll or pinch to zoom · Shift+1 fit · B brush · R O L shapes · A artboard · E edit · H hand · drop an image to trace</div>
     <div class="panel" id="panel">
   <div class="group">
     <h3>Brush</h3>
@@ -150,12 +156,11 @@ input[type=range]{width:100%;accent-color:var(--dark)}
   </div>
   <div class="group">
     <h3>Shapes</h3>
-    <div class="shapegrid" id="shapes"></div>
     <div class="row"><div class="top"><span>Selected</span><span id="sh-name"></span></div></div>
     <div class="row" id="row-sides" hidden><div class="top"><span id="l-sides">Sides</span><span id="v-sides"></span></div><input id="sides" type="range" min="3" max="12" value="5"></div>
     <div class="row" id="row-depth" hidden><div class="top"><span>Inner radius</span><span id="v-depth"></span></div><input id="depth" type="range" min="15" max="90" value="45"><div class="ends"><span>Spiky</span><span>Blunt</span></div></div>
     <div class="row" id="row-round"><div class="top"><span>Corner roundness</span><span id="v-round"></span></div><input id="round" type="range" min="0" max="100" value="0"></div>
-    <p class="note">Turn on Shape (U) and drag on the canvas. Shift keeps proportions or snaps lines and arrows to 45°, Alt draws from the centre. Shapes use the current size, material and symmetry, and Edit gives them anchors. Lines use the taper settings.</p>
+    <p class="note">Pick a shape from the arrow next to the dock's shape button (R rectangle, L line, Shift+L arrow, O ellipse), then drag on the canvas. Shift keeps proportions or snaps lines and arrows to 45°, Alt draws from the centre. Shapes use the current size, material and symmetry, and Edit gives them anchors. Lines use the taper settings.</p>
   </div>
   <div class="group">
     <h3>Artboards</h3>
@@ -228,14 +233,17 @@ input[type=range]{width:100%;accent-color:var(--dark)}
       <button id="toggle" class="ico dark on" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
       <div class="grp">
         <button id="brush" class="ico tool on" title="Brush (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5c3 0 5-1.6 5-4a2.5 2.5 0 0 0-2.5-2.5c-2.2 0-2.5 3.5-2.5 6.5z"/><path d="M8.2 14.6 19.5 3.5l1 1L9.4 15.8"/></svg></button>
-        <button id="shape" class="ico tool" title="Shapes (U)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="10.5" width="10" height="10" rx="1.5"/><circle cx="15.5" cy="8.5" r="5"/></svg></button>
+        <div class="split">
+          <button id="shape" class="ico tool" title="Shape tool (U)"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="shape-ico" d=""/></svg></button>
+          <button id="shape-more" class="caret" title="Choose shape" aria-haspopup="menu" aria-expanded="false" aria-controls="shmenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg></button>
+        </div>
         <button id="board" class="ico tool" title="Artboard (A)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"/></svg></button>
         <button id="edit" class="ico tool" title="Edit anchor points (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5C8 9 16 15 18.5 5.5"/><rect x="3" y="17" width="4" height="4" rx=".5"/><rect x="17" y="3" width="4" height="4" rx=".5"/></svg></button>
         <button id="hand" class="ico tool" title="Hand: drag to pan (H, or hold Space)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5M14 10.5V5.5a1.5 1.5 0 0 1 3 0V12M17 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-4.6-2.2L4.3 15a1.5 1.5 0 0 1 2.3-1.9L8 14.6"/></svg></button>
         <button id="move" class="ico tool" title="Move image or symmetry centre (M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9.5 5.5 12 3l2.5 2.5M9.5 18.5 12 21l2.5-2.5M5.5 9.5 3 12l2.5 2.5M18.5 9.5 21 12l-2.5 2.5"/></svg></button>
       </div>
       <i class="dot"></i>
-      <div class="grp mats"><button data-m="0" class="mat on" title="Chrome (1)"><span class="sw sw0"></span><span class="ml">Chrome</span></button><button data-m="1" class="mat" title="Gold (2)"><span class="sw sw1"></span><span class="ml">Gold</span></button><button data-m="2" class="mat" title="Holo (3)"><span class="sw sw2"></span><span class="ml">Holo</span></button><button data-m="3" class="mat" title="Liquid (4)"><span class="sw sw3"></span><span class="ml">Liquid</span></button><button data-m="4" class="mat" title="Stone (5)"><span class="sw sw4"></span><span class="ml">Stone</span></button></div>
+      <div class="grp mats"><button data-m="0" class="mat on" title="Chrome (1)"><span class="sw sw0"></span><span class="ml">Chrome</span></button><button data-m="3" class="mat" title="Liquid (2)"><span class="sw sw3"></span><span class="ml">Liquid</span></button><button data-m="4" class="mat" title="Stone (3)"><span class="sw sw4"></span><span class="ml">Stone</span></button></div>
       <i class="dot"></i>
       <div class="grp">
         <button id="szdn" class="ico sm" title="Smaller brush ([)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
@@ -256,6 +264,8 @@ input[type=range]{width:100%;accent-color:var(--dark)}
     </nav>
   </footer>
 </div>
+
+<div class="shmenu" id="shmenu" role="menu" aria-label="Shapes" hidden></div>
 
 <div class="modal" id="exp" hidden>
   <div class="dlg" role="dialog" aria-labelledby="exp-title">
@@ -858,6 +868,7 @@ presetBtns.forEach(b => b.onclick = () => {
   presetBtns.forEach(x => x.classList.toggle('on', x===b)); sync();
 });
 const modeBtns = [...document.querySelectorAll('[data-m]')];
+const MAT_KEYS = {'1':0, '2':3, '3':4};
 let mergeBeforeStone = null;
 function setMode(m){
   // carved stone reads best with strokes kept apart, so it switches to a low Merge (and restores it after)
@@ -994,7 +1005,8 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   if (!$('exp').hidden){ if (e.key==='Escape') closeExport(); return; }
   if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z'){ e.preventDefault(); undo(); }
-  else if (e.key>='1'&&e.key<='5' && !e.shiftKey) setMode(+e.key-1);
+  else if (MAT_KEYS[e.key]!=null && !e.shiftKey) setMode(MAT_KEYS[e.key]);   // 1 Chrome, 2 Liquid, 3 Stone
+  else if (!e.metaKey && !e.ctrlKey && !e.altKey && SHAPE_KEYS[e.key]) pickShape(SHAPE_KEYS[e.key]);
   else if (e.key==='c') clear();
   else if (e.key==='m') setMove(!moveMode);
   else if (e.key==='e') setEdit(!editMode);
@@ -1449,7 +1461,7 @@ function drawEditGuide(){
    A shape is an ordinary stroke whose bezier path is built from geometry instead of the mouse,
    so it gets the same metal, symmetry, undo and Edit anchors as a hand-drawn stroke. */
 let shapeMode = false, shp = null, shpDirty = false, shpA = null, shpB = null, shpMods = {shift:false, alt:false};
-const SH = {kind:'rect', sides:7, points:5, depth:45, round:0};
+const SH = {kind:'rect', sides:3, points:5, depth:45, round:0};
 function setShape(on){
   shapeMode = on; $('shape').classList.toggle('on', on);
   if (on){ if (editMode) setEdit(false); if (moveMode) setMove(false); if (cropMode) setCrop(false); exclusive('shape'); }
@@ -1457,16 +1469,14 @@ function setShape(on){
 }
 $('shape').onclick = () => setShape(!shapeMode);
 let shBtns = [];
-// every shape: id, name, and build options (n = fixed sides, lock = always 1:1)
-const SHAPES = [
-  ['line','Line'], ['rect','Rectangle'], ['square','Square',{lock:1}], ['circle','Circle',{lock:1}], ['ellipse','Ellipse'],
-  ['triangle','Triangle',{n:3}], ['diamond','Diamond',{n:4}], ['pentagon','Pentagon',{n:5}], ['hexagon','Hexagon',{n:6}], ['octagon','Octagon',{n:8}],
-  ['polygon','Polygon (any sides)'], ['star','Star'], ['heart','Heart'], ['arrow','Arrow'], ['cross','Cross'],
-];
-const shInfo = k => SHAPES.find(x => x[0]===k);
-const ROUNDABLE = k => !['line','circle','ellipse','heart'].includes(k);
+// the shape set: id, menu name, keyboard shortcut shown in the menu
+const SHAPES = [['rect','Rectangle','R'], ['line','Line','L'], ['arrow','Arrow','⇧L'], ['ellipse','Ellipse','O'], ['polygon','Polygon',''], ['star','Star','']];
+const SHAPE_KEYS = {r:'rect', l:'line', L:'arrow', o:'ellipse'};
+const shInfo = k => SHAPES.find(x => x[0]===k) || SHAPES[0];
+const ROUNDABLE = k => !['line','ellipse'].includes(k);
 function syncShape(){
-  shBtns.forEach(b => b.classList.toggle('on', b.dataset.sh===SH.kind));
+  shBtns.forEach(b => b.setAttribute('aria-checked', b.dataset.sh===SH.kind));
+  $('shape-ico').setAttribute('d', shapeIcon(SH.kind));
   $('sh-name').textContent = shInfo(SH.kind)[1];
   $('row-sides').hidden = !(SH.kind==='polygon' || SH.kind==='star');
   $('row-depth').hidden = SH.kind!=='star';
@@ -1492,8 +1502,6 @@ function roundCorners(P, f){        // f = 0 sharp ... 1 fully round; each corne
   });
   return out;
 }
-const HEART = [   // unit-box bezier anchors [x,y, hiX,hiY, hoX,hoY], clockwise from the top dip
-  [.5,.2, .47,.04, .53,.04], [.75,0, .62,0, .9,0], [1,.3, 1,.12, 1,.52], [.5,1, .62,.86, .38,.86], [0,.3, 0,.52, 0,.12], [.25,0, .1,0, .38,0]];
 function polyUnit(m, inner){       // regular polygon / star pointing up, on the unit circle
   const U = [];
   for (let i=0;i<m;i++){ const g = -Math.PI/2 + i*2*Math.PI/m, r = inner && i%2 ? inner : 1; U.push([Math.cos(g)*r, Math.sin(g)*r]); }
@@ -1501,7 +1509,6 @@ function polyUnit(m, inner){       // regular polygon / star pointing up, on the
 }
 function shapeAnchors(kind, a, b, shift, alt, round){
   let dx = b.x-a.x, dy = b.y-a.y;
-  const info = shInfo(kind)[2] || {};
   if (kind==='line' || kind==='arrow'){
     if (shift){ const g = Math.round(Math.atan2(dy,dx)/(Math.PI/4))*Math.PI/4, L = Math.hypot(dx,dy); dx = Math.cos(g)*L; dy = Math.sin(g)*L; }
     const s0 = alt ? [a.x-dx, a.y-dy] : [a.x, a.y], s1 = [a.x+dx, a.y+dy];
@@ -1511,12 +1518,12 @@ function shapeAnchors(kind, a, b, shift, alt, round){
     const sw = L*.1, hw = L*.27, hb = L*.64, at = (t, w) => [s0[0]+ux*t+nx*w, s0[1]+uy*t+ny*w];
     return roundCorners([at(0,-sw), at(hb,-sw), at(hb,-hw), at(L,0), at(hb,hw), at(hb,sw), at(0,sw)], round);
   }
-  if (shift || info.lock){ const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = (dx<0?-1:1)*m; dy = (dy<0?-1:1)*m; }
+  if (shift){ const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = (dx<0?-1:1)*m; dy = (dy<0?-1:1)*m; }
   const x0 = alt ? a.x-Math.abs(dx) : Math.min(a.x, a.x+dx), x1 = alt ? a.x+Math.abs(dx) : Math.max(a.x, a.x+dx);
   const y0 = alt ? a.y-Math.abs(dy) : Math.min(a.y, a.y+dy), y1 = alt ? a.y+Math.abs(dy) : Math.max(a.y, a.y+dy);
   const cx = (x0+x1)/2, cy = (y0+y1)/2, rx = (x1-x0)/2, ry = (y1-y0)/2;
   const toBox = ([x,y]) => [x0+x*(x1-x0), y0+y*(y1-y0)];
-  if (kind==='ellipse' || kind==='circle'){
+  if (kind==='ellipse'){
     const K = .5523;
     return [
       {x:cx+rx, y:cy, hi:{x:cx+rx, y:cy-ry*K}, ho:{x:cx+rx, y:cy+ry*K}},
@@ -1524,29 +1531,52 @@ function shapeAnchors(kind, a, b, shift, alt, round){
       {x:cx-rx, y:cy, hi:{x:cx-rx, y:cy+ry*K}, ho:{x:cx-rx, y:cy-ry*K}},
       {x:cx, y:cy-ry, hi:{x:cx-rx*K, y:cy-ry}, ho:{x:cx+rx*K, y:cy-ry}}];
   }
-  if (kind==='heart') return HEART.map(h => { const p = toBox([h[0],h[1]]), i = toBox([h[2],h[3]]), o = toBox([h[4],h[5]]);
-    return {x:p[0], y:p[1], hi:{x:i[0], y:i[1]}, ho:{x:o[0], y:o[1]}}; });
   let U;
-  if (kind==='rect' || kind==='square') U = [[0,0],[1,0],[1,1],[0,1]];
-  else if (kind==='cross'){ const t = 1/3, u = 2/3; U = [[t,0],[u,0],[u,t],[1,t],[1,u],[u,u],[u,1],[t,1],[t,u],[0,u],[0,t],[t,t]]; }
-  else U = kind==='star' ? polyUnit(SH.points*2, SH.depth/100) : polyUnit(info.n || SH.sides);
+  if (kind==='rect') U = [[0,0],[1,0],[1,1],[0,1]];
+  else U = kind==='star' ? polyUnit(SH.points*2, SH.depth/100) : polyUnit(SH.sides);
   // stretch the shape's own bounds to fill the dragged box
   const ux = U.map(p=>p[0]), uy = U.map(p=>p[1]), ux0 = Math.min(...ux), ux1 = Math.max(...ux), uy0 = Math.min(...uy), uy1 = Math.max(...uy);
   return roundCorners(U.map(([x,y]) => toBox([(x-ux0)/(ux1-ux0), (y-uy0)/(uy1-uy0)])), round);
 }
-// panel icons are drawn from the same geometry, so each button shows exactly what it makes
-(function buildShapeButtons(){
-  const host = $('shapes');
-  for (const [k, name] of SHAPES){
-    const line = k==='line' || k==='arrow', wide = k==='rect' || k==='ellipse';
-    const A = shapeAnchors(k, line ? {x:3,y:19} : {x:wide?2:3, y:wide?6:3}, line ? {x:21,y:5} : {x:wide?22:21, y:wide?18:21}, false, false, 0);
-    const closed = k!=='line', f = n => +n.toFixed(2);
-    let d = `M${f(A[0].x)} ${f(A[0].y)}`;
-    for (let i=0;i<(closed ? A.length : A.length-1);i++){ const p = A[i], q = A[(i+1)%A.length]; d += `C${f(p.ho.x)} ${f(p.ho.y)} ${f(q.hi.x)} ${f(q.hi.y)} ${f(q.x)} ${f(q.y)}`; }
-    host.insertAdjacentHTML('beforeend', `<button data-sh="${k}" title="${name}" aria-label="${name}"><svg viewBox="0 0 24 24"><path d="${d}${closed?'Z':''}"/></svg></button>`);
-  }
-  shBtns = [...host.querySelectorAll('[data-sh]')];
-  shBtns.forEach(b => b.onclick = () => { SH.kind = b.dataset.sh; syncShape(); setShape(true); });
+// icons are drawn from the same geometry, so each one shows what the tool makes
+// (polygon shows a triangle and star five points, like the reference menu)
+function shapeIcon(k){
+  const keep = [SH.sides, SH.points, SH.depth]; SH.sides = 3; SH.points = 5; SH.depth = 45;
+  const line = k==='line' || k==='arrow', wide = k==='rect' || k==='ellipse';
+  const A = shapeAnchors(k, line ? {x:4,y:20} : {x:3.5, y:wide?4.5:3}, line ? {x:20,y:4} : {x:20.5, y:wide?19.5:21}, false, false, 0);
+  [SH.sides, SH.points, SH.depth] = keep;
+  if (k==='arrow') return 'M5 19 19 5M10 5h9v9';               // reads better as a line arrow at icon size
+  const closed = k!=='line', f = n => +n.toFixed(2);
+  let d = `M${f(A[0].x)} ${f(A[0].y)}`;
+  for (let i=0;i<(closed ? A.length : A.length-1);i++){ const p = A[i], q = A[(i+1)%A.length]; d += `C${f(p.ho.x)} ${f(p.ho.y)} ${f(q.hi.x)} ${f(q.hi.y)} ${f(q.x)} ${f(q.y)}`; }
+  return d + (closed ? 'Z' : '');
+}
+// dock shape menu: the caret expands it, picking a shape (or Esc / clicking away) collapses it
+const shMenu = $('shmenu'), shMore = $('shape-more');
+function pickShape(k){ SH.kind = k; syncShape(); setShape(true); setMenu(false); }
+function placeMenu(){
+  const r = $('shape').getBoundingClientRect(), dock = document.querySelector('.dock').getBoundingClientRect();
+  shMenu.style.left = Math.max(8, Math.min(r.left-8, innerWidth-shMenu.offsetWidth-8)) + 'px';
+  shMenu.style.bottom = (innerHeight-dock.top+10) + 'px';
+}
+function setMenu(open){
+  shMenu.hidden = !open; shMore.setAttribute('aria-expanded', open);
+  if (open){ placeMenu(); (shMenu.querySelector('[aria-checked=true]') || shMenu.firstElementChild).focus(); }
+}
+shMore.onclick = () => setMenu(shMenu.hidden);
+addEventListener('pointerdown', e => { if (!shMenu.hidden && !shMenu.contains(e.target) && !shMore.contains(e.target)) setMenu(false); }, true);
+addEventListener('resize', () => { if (!shMenu.hidden) placeMenu(); });
+shMenu.addEventListener('keydown', e => {
+  const items = [...shMenu.children], i = items.indexOf(document.activeElement);
+  if (e.key==='Escape'){ e.stopPropagation(); setMenu(false); shMore.focus(); }
+  else if (e.key==='ArrowDown' || e.key==='ArrowUp'){ e.preventDefault(); items[(i + (e.key==='ArrowDown' ? 1 : items.length-1)) % items.length].focus(); }
+});
+(function buildShapeMenu(){
+  const ck = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  for (const [k, name, key] of SHAPES)
+    shMenu.insertAdjacentHTML('beforeend', `<button role="menuitemradio" aria-checked="false" data-sh="${k}"><span class="ck">${ck}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${shapeIcon(k)}"/></svg><span>${name}</span><kbd>${key}</kbd></button>`);
+  shBtns = [...shMenu.querySelectorAll('[data-sh]')];
+  shBtns.forEach(b => b.onclick = () => pickShape(b.dataset.sh));
   syncShape();
 })();
 function updateShape(){
